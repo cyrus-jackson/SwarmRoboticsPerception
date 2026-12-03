@@ -2215,7 +2215,7 @@ SpriteRenderer:
   m_SortingOrder: 0
   m_MaskInteraction: 0
   m_Sprite: {fileID: 7482667652216324306, guid: 311925a002f4447b3a28927169b83ea6, type: 3}
-  m_Color: {r: 0.5, g: 0.5, b: 0.5, a: 1}
+  m_Color: {r: 1, g: 1, b: 0.941, a: 1}
   m_FlipX: 0
   m_FlipY: 0
   m_DrawMode: 0
@@ -2251,7 +2251,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: a3b73ff34c904982a3e617b1538fa5e4, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::BackgroundPreset
-  preset: 1
+  preset: 0
   extraSprites: []
 --- !u!1 &1137989119
 GameObject:
@@ -3887,11 +3887,23 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 7310455206911824617, guid: 3cbd84be7f66c4f93b146cc033a6cdf9, type: 3}
       propertyPath: lightBody
-      value: 1
+      value: 0
       objectReference: {fileID: 0}
     - target: {fileID: 7310455206911824617, guid: 3cbd84be7f66c4f93b146cc033a6cdf9, type: 3}
       propertyPath: lightSize
-      value: 0.4
+      value: 0.7
+      objectReference: {fileID: 0}
+    - target: {fileID: 7310455206911824617, guid: 3cbd84be7f66c4f93b146cc033a6cdf9, type: 3}
+      propertyPath: onColor.b
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 7310455206911824617, guid: 3cbd84be7f66c4f93b146cc033a6cdf9, type: 3}
+      propertyPath: onColor.g
+      value: 0.07280898
+      objectReference: {fileID: 0}
+    - target: {fileID: 7310455206911824617, guid: 3cbd84be7f66c4f93b146cc033a6cdf9, type: 3}
+      propertyPath: onColor.r
+      value: 0
       objectReference: {fileID: 0}
     - target: {fileID: 7310455206911824617, guid: 3cbd84be7f66c4f93b146cc033a6cdf9, type: 3}
       propertyPath: randomPhase
@@ -3899,7 +3911,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 7310455206911824617, guid: 3cbd84be7f66c4f93b146cc033a6cdf9, type: 3}
       propertyPath: haloIntensity
-      value: 0.5
+      value: 0.7
       objectReference: {fileID: 0}
     - target: {fileID: 7310455206911824617, guid: 3cbd84be7f66c4f93b146cc033a6cdf9, type: 3}
       propertyPath: lightOffset.x
@@ -3908,6 +3920,18 @@ PrefabInstance:
     - target: {fileID: 7310455206911824617, guid: 3cbd84be7f66c4f93b146cc033a6cdf9, type: 3}
       propertyPath: lightOffset.y
       value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 7310455206911824617, guid: 3cbd84be7f66c4f93b146cc033a6cdf9, type: 3}
+      propertyPath: darkBodyColor.b
+      value: 0.49411765
+      objectReference: {fileID: 0}
+    - target: {fileID: 7310455206911824617, guid: 3cbd84be7f66c4f93b146cc033a6cdf9, type: 3}
+      propertyPath: darkBodyColor.g
+      value: 0.49411765
+      objectReference: {fileID: 0}
+    - target: {fileID: 7310455206911824617, guid: 3cbd84be7f66c4f93b146cc033a6cdf9, type: 3}
+      propertyPath: darkBodyColor.r
+      value: 0.49411765
       objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []

@@ -1,9 +1,6 @@
 using UnityEngine;
 
-/// <summary>
-/// Tints background sprites with one of a few fixed colours. Add it to the background sprite and pick a preset.
-/// List more sprites under Extra Sprites to give them the same colour (e.g. spawn and goal areas).
-/// </summary>
+
 [ExecuteAlways]
 public class BackgroundPreset : MonoBehaviour
 {

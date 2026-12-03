@@ -5,7 +5,7 @@ internal enum SwarmCue { Baseline, Links, Forces, Directions }
 /// <summary>Live visual cue selection, independent of the main swarm panel.</summary>
 internal sealed class DirectionsPanel
 {
-    public bool Visible { get; set; }
+    public bool Visible { get; set; } = true;
     private static readonly string[] CueNames = { "Baseline", "Links", "Forces", "Directions" };
     private SwarmCue cue;
     private GUIStyle titleStyle;

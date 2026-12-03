@@ -14,7 +14,7 @@ internal sealed class SwarmalatorLightSync : SwarmLightSync
     }
 
     private static readonly string[] DisplayModes = { "Blink", "Phase color" };
-    private const float MaxCoupling = 2f;
+    private const float MaxCoupling = 10f;
     private const float MaxPhaseNoise = 0.1f;
     private const float MaxFrequencySpread = 0.1f;
     private const float TwoPi = 2f * Mathf.PI;
