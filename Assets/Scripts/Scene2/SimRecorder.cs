@@ -233,6 +233,11 @@ public class SimRecorder : MonoBehaviour
         public string spawnLayoutId;         // set when the run started from a fixed layout
         public string spawnLayoutFingerprint;// lets two clips be confirmed to share a start
         public string pairedFileName;        // randomised clip <-> its no-randomness reference, when both were saved
+        public string lightSyncCondition;
+        public float lightSyncCoupling;
+        public float lightSyncBlinkPeriod;
+        public float lightSyncDutyCycle;
+        public int lightSyncPhaseSeed;
 
         // Goal area / end condition outcome, filled in after the recording window closes.
         public string endReason;                     // "goal-area" or "timeout"
@@ -384,19 +389,26 @@ public class SimRecorder : MonoBehaviour
     [Tooltip("Record the no-randomness reference runs (mp4 + trajectory json) into a NoRandomnessReferences child folder of the batch, with their own batch_config.json. Off measures them unrecorded.")]
     public bool saveNoRandomnessReferences = true;
 
-    public List<SwarmType> combinationSwarmTypes = new List<SwarmType> { SwarmType.Flocking, SwarmType.DensificationV2, SwarmType.Dispersion, SwarmType.Random };
+    public List<SwarmType> combinationSwarmTypes = new List<SwarmType> { SwarmType.DensificationV2, SwarmType.Dispersion, SwarmType.Random };
     public SwarmParameterToRecord combinationParameter1 = SwarmParameterToRecord.RandomMovement;
-    [Tooltip("RandomMovement sweep values are added to a base of 60 for Random motion only. For all other motion types and parameters, values are used directly. This applies to any of the three parameter axes.")]
-    public float[] combinationParam1Values = new float[] { 0.0f, 40.0f };
+    [Tooltip("RandomMovement sweep values are added to a base of 20 for Random motion only. For all other motion types and parameters, values are used directly. This applies to any of the three parameter axes.")]
+    public float[] combinationParam1Values = new float[] { 0.0f };
     public SwarmParameterToRecord combinationParameter2 = SwarmParameterToRecord.PerceptionRad;
-    public float[] combinationParam2Values = new float[] { 1.5f, 4.0f }; // 0.5f, 1.0f, 1.5f, 1.8f, 2.0f, 2.5f, 3.0f, 3.5f, 4.0f
+    public float[] combinationParam2Values = new float[] { 1.5f }; // 0.5f, 1.0f, 1.5f, 1.8f, 2.0f, 2.5f, 3.0f, 3.5f, 4.0f
     // public float[] combinationParam2Values = new float[] { 0.15f };
 
     public SwarmParameterToRecord combinationParameter3 = SwarmParameterToRecord.MaxSpeed;
-    public float[] combinationParam3Values = new float[] { 1.5f, 3.0f };
+    public float[] combinationParam3Values = new float[] { 3.0f };
+
+    [Header("Swarmalator Lights")]
+    [SerializeField, Range(0f, 10f)] private float syncCoupling = 3f;
+    [SerializeField, Range(-10f, 0f)] private float nonSyncCoupling = -3f;
+    [SerializeField, Min(0.05f)] private float blinkPeriod = 1f;
+    [SerializeField, Range(0f, 1f)] private float dutyCycle = 0.5f;
+    [SerializeField] private int phaseSeed = 1;
 
     [Header("Matched Start Batch (single parameter, identical spawns)")]
-    [Tooltip("How many starting layouts to generate for Matched Start Batch, or per motion type in Combinations with Use Spawn Layouts on. The same layouts are reused across every parameter value. Named saved layouts replace this count. Ignored by Combinations when Use Spawn Layouts is off; use Combinations Repetitions there.")]
+    [Tooltip("How many starting layouts to generate for Matched Start, or per motion type for LightSync and Combinations with Use Spawn Layouts on. The same layouts are reused across all conditions. Named saved layouts replace this count.")]
     public int matchedStartLayouts = 1;
 
     [Tooltip("Save each layout as JSON under SimulationRecordings/SpawnLayouts so a later batch can reuse the exact same starts.")]
@@ -428,6 +440,63 @@ public class SimRecorder : MonoBehaviour
     private bool isSwarmTypeBatchMode = false;
     private bool hideOverlayText = false;
     private SwarmType currentSwarmTypeDisplay;
+    private LightSyncCondition currentLightSyncCondition;
+
+    private enum LightSyncCondition { Scene, Baseline, Sync, NonSync, Unison }
+
+    private static readonly LightSyncCondition[] SceneLights = { LightSyncCondition.Scene };
+    private static readonly LightSyncCondition[] LightSyncConditions =
+        { LightSyncCondition.Baseline, LightSyncCondition.Sync, LightSyncCondition.NonSync, LightSyncCondition.Unison };
+
+    private sealed class LightSyncRecording
+    {
+        private readonly SwarmLightSyncController controller;
+        private readonly SwarmManager swarm;
+        private readonly float sync;
+        private readonly float nonSync;
+        private readonly float period;
+        private readonly float dutyCycle;
+        private readonly int seed;
+
+        internal LightSyncRecording(SimRecorder recorder, SwarmLightSyncController controller)
+        {
+            this.controller = controller;
+            swarm = recorder.swarmManager;
+            sync = Mathf.Clamp(recorder.syncCoupling, 0f, 10f);
+            nonSync = Mathf.Clamp(recorder.nonSyncCoupling, -10f, 0f);
+            period = Mathf.Max(0.05f, recorder.blinkPeriod);
+            dutyCycle = Mathf.Clamp01(recorder.dutyCycle);
+            seed = recorder.phaseSeed;
+        }
+
+        internal void Apply(LightSyncCondition condition)
+        {
+            bool scatter = condition == LightSyncCondition.Sync || condition == LightSyncCondition.NonSync;
+            controller.SetRecordingLights(swarm, condition != LightSyncCondition.Baseline, scatter,
+                Coupling(condition), period, dutyCycle, seed);
+        }
+
+        internal void Describe(SimulationConfig config, LightSyncCondition condition)
+        {
+            config.lightSyncCondition = condition.ToString();
+            config.lightSyncCoupling = Coupling(condition);
+            config.lightSyncBlinkPeriod = period;
+            config.lightSyncDutyCycle = dutyCycle;
+            config.lightSyncPhaseSeed = seed;
+        }
+
+        internal void Restore()
+        {
+            if (controller != null) controller.ClearRecordingLights();
+        }
+
+        private float Coupling(LightSyncCondition condition)
+        {
+            if (condition == LightSyncCondition.Sync) return sync;
+            if (condition == LightSyncCondition.NonSync) return nonSync;
+            return 0f;
+        }
+    }
 
     /// <summary>True while a clip is being captured, batch or single.</summary>
     public bool IsRecording => isRecording;
@@ -567,7 +636,7 @@ public class SimRecorder : MonoBehaviour
     /// delay so it can settle into formation. Call after motion is enabled and before
     /// StartRecording().
     /// </summary>
-    private IEnumerator PrepareRecordingForMotionType()
+    private IEnumerator PrepareRecordingForMotionType(bool matchWarmUpSteps = false)
     {
         SwarmType swarmType = CurrentSwarmType;
         MotionTypeRecordingSettings settings = GetSettingsFor(swarmType);
@@ -591,14 +660,26 @@ public class SimRecorder : MonoBehaviour
         {
             Debug.Log($"[SimRecorder] {swarmType}: settling for {settings.recordingStartDelay:F2}s before the recorder starts.");
 
-            float delayTimer = 0f;
-            while (delayTimer < settings.recordingStartDelay)
+            if (matchWarmUpSteps)
             {
-                yield return new WaitForEndOfFrame();
-                delayTimer += Time.deltaTime;
+                // Encoder setup can make the opening frame unusually long. Only count steps
+                // that actually advanced the newly spawned swarm during a matched warm-up.
+                float step = Time.fixedDeltaTime;
+                int steps = Mathf.CeilToInt(settings.recordingStartDelay / step);
+                var fixedUpdate = new WaitForFixedUpdate();
+                for (int i = 0; i < steps; i++) yield return fixedUpdate;
+                lastStartDelay = steps * step;
             }
-
-            lastStartDelay = delayTimer;
+            else
+            {
+                float delayTimer = 0f;
+                while (delayTimer < settings.recordingStartDelay)
+                {
+                    yield return new WaitForEndOfFrame();
+                    delayTimer += Time.deltaTime;
+                }
+                lastStartDelay = delayTimer;
+            }
         }
 
         // Baseline the density metric after settling, so the warm-up contraction is not counted
@@ -671,6 +752,7 @@ public class SimRecorder : MonoBehaviour
                 Debug.Log($"[SimRecorder] Recording no-randomness reference for {layout.layoutId} → {saveFileName}.mp4");
 #if UNITY_EDITOR
                 referenceRecorder = StartClipRecorder(referenceFolder, saveFileName, "No-Randomness Reference Recorder");
+                if (referenceRecorder == null) yield break;
 #endif
                 yield return RunRecordingWindow(referenceFolder, saveFileName);
 
@@ -744,8 +826,11 @@ public class SimRecorder : MonoBehaviour
         controllerSettings.FrameRate = recordingFrameRate;
 
         recorderController.PrepareRecording();
-        recorderController.StartRecording();
-        return recorderController;
+        if (recorderController.StartRecording()) return recorderController;
+
+        recorderController.StopRecording();
+        Debug.LogError($"[SimRecorder] Unity Recorder could not start '{fileName}'.");
+        return null;
     }
 #endif
 
@@ -1046,7 +1131,8 @@ public class SimRecorder : MonoBehaviour
 
     /// <summary>Runs a motion window and adds the configured closing frames for recorded clips.</summary>
     private IEnumerator RunRecordingWindow(string outputFolder = null, string outputFileName = null,
-        bool referenceOnly = false, List<SimulationConfig> batchSimulations = null)
+        bool referenceOnly = false, List<SimulationConfig> batchSimulations = null,
+        SimulationConfig sampledOtherMotion = null, int sampledOtherMotionCount = 0)
     {
         // Trajectory capture runs for exactly the recorded window, so the json lines up with the mp4.
         SwarmTrajectoryRecorder trajectory = referenceOnly ? null : ResolveTrajectoryRecorder();
@@ -1073,10 +1159,11 @@ public class SimRecorder : MonoBehaviour
         lastSampledOtherMotionFileName = null;
         bool wantsSampledDuration = swarmType == SwarmType.Random &&
                                     settings.endCondition == RecordingEndCondition.SampledOtherMotionDuration;
-        SimulationConfig sampledClip = null;
+        SimulationConfig sampledClip = sampledOtherMotion;
+        if (sampledClip != null) lastSampledOtherMotionSampleCount = sampledOtherMotionCount;
         bool sampledDurationEnabled = wantsSampledDuration &&
-                                      TrySampleOtherMotion(batchSimulations, out sampledClip,
-                                          out lastSampledOtherMotionSampleCount);
+                                      (sampledClip != null || TrySampleOtherMotion(batchSimulations, out sampledClip,
+                                          out lastSampledOtherMotionSampleCount));
         if (sampledDurationEnabled)
         {
             lastSampledOtherMotionDuration = sampledClip.recordedMotionDuration;
@@ -1514,7 +1601,9 @@ public class SimRecorder : MonoBehaviour
 
         // Store the settled value now the window has closed, so the randomised runs that follow in
         // this batch can be measured against it.
-        if (isReferenceRun && (!referenceMustSettle || lastEndReason == "spread-settled") &&
+        if (isReferenceRun &&
+            (currentLightSyncCondition == LightSyncCondition.Scene || currentLightSyncCondition == LightSyncCondition.Baseline) &&
+            (!referenceMustSettle || lastEndReason == "spread-settled") &&
             (!wantsMotionSettle || motionSettleDetector.IsSettled))
         {
             StoreReferenceValue(perceptionRadius, runMaxSpeed);
@@ -2200,6 +2289,16 @@ public class SimRecorder : MonoBehaviour
         }
     }
 
+    public void StartLightSyncRecording()
+    {
+#if UNITY_EDITOR
+        if (!isRecording)
+            StartCoroutine(CombinationsRecordCoroutine(recordLightSync: true));
+#else
+        Debug.LogWarning("[SimRecorder] LightSync recording is available in Unity Editor Play Mode.");
+#endif
+    }
+
     public void StartCurrentSettingsRecording()
     {
         if (!isRecording && ValidateSingleMotionRecording())
@@ -2316,40 +2415,86 @@ public class SimRecorder : MonoBehaviour
         Debug.Log($"[SimRecorder] Saved current settings recording to {currentFolderPath}/{fileName}.mp4");
     }
 
-    private IEnumerator CombinationsRecordCoroutine()
+    private IEnumerator CombinationsRecordCoroutine(bool recordLightSync = false)
     {
-        isRecording = true;
-        hideOverlayText = !showRecordingOverlay;
-        isObstacleBatchMode = false;
-        isObstacleSpawnBatchMode = false;
-        isSingleParameterBatchMode = false;
-        isSwarmTypeBatchMode = false;
-
         if (uiController == null || swarmManager == null)
         {
             Debug.LogError("[SimRecorder] Missing uiController or swarmManager; cannot start combinations recording.");
-            isRecording = false;
-            hideOverlayText = false;
             yield break;
         }
 
         if (combinationSwarmTypes == null || combinationSwarmTypes.Count == 0)
         {
             Debug.LogWarning("[SimRecorder] Combination swarm type list is empty; nothing to record.");
-            isRecording = false;
-            hideOverlayText = false;
             yield break;
         }
 
         if (!TryGetBatchRecordingOrder(combinationSwarmTypes, out List<SwarmType> recordingTypes))
+            yield break;
+
+        if (combinationParam1Values == null || combinationParam1Values.Length == 0 ||
+            combinationParam2Values == null || combinationParam2Values.Length == 0 ||
+            combinationParam3Values == null || combinationParam3Values.Length == 0)
         {
-            isRecording = false;
-            hideOverlayText = false;
+            Debug.LogWarning("[SimRecorder] One or more combination value arrays are empty; nothing to record.");
             yield break;
         }
 
+        LightSyncRecording lights = null;
+        if (recordLightSync)
+        {
+            SwarmLightSyncController.EnsureExists();
+            SwarmLightSyncController controller = FindAnyObjectByType<SwarmLightSyncController>();
+            if (controller == null || !controller.isActiveAndEnabled || uiController.agentPrefab == null ||
+                !uiController.agentPrefab.TryGetComponent<AgentBlinker>(out _))
+            {
+                Debug.LogError("[SimRecorder] Record LightSync requires an active light controller and an AgentBlinker on the robot prefab.");
+                yield break;
+            }
+            lights = new LightSyncRecording(this, controller);
+        }
+
+        isRecording = true;
+        hideOverlayText = !showRecordingOverlay;
+        isObstacleBatchMode = false;
+        isObstacleSpawnBatchMode = false;
+        isSingleParameterBatchMode = false;
+        isSwarmTypeBatchMode = false;
+        bool uiWasVisible = uiController.showUI;
+        float captureDeltaTime = Time.captureDeltaTime;
+        uiController.showUI = false;
+
+        try
+        {
+            yield return RecordCombinations(recordingTypes, lights);
+        }
+        finally
+        {
+            if (uiController != null)
+            {
+                uiController.SetMotion(false);
+                uiController.showUI = uiWasVisible;
+            }
+            if (lights != null)
+            {
+                lights.Restore();
+                Time.captureDeltaTime = captureDeltaTime;
+            }
+            activeSpawnLayoutId = null;
+            activeSpawnLayoutFingerprint = null;
+            currentLightSyncCondition = LightSyncCondition.Scene;
+            hideOverlayText = false;
+            videoFinishedOverlayActive = false;
+            isRecording = false;
+        }
+    }
+
+    private IEnumerator RecordCombinations(List<SwarmType> recordingTypes, LightSyncRecording lights)
+    {
+        bool useSpawnLayouts = lights != null || combinationsUseSpawnLayouts;
+        LightSyncCondition[] lightConditions = lights != null ? LightSyncConditions : SceneLights;
         string baseFolderPath = Path.Combine(Application.dataPath, saveFolder);
-        string paramFolderName = "Combinations";
+        string paramFolderName = lights != null ? "LightSync" : "Combinations";
         string timestampFolder = System.DateTime.Now.ToString("yyyyMMdd_HHmmss");
         string targetFolderPath = Path.Combine(baseFolderPath, paramFolderName, timestampFolder);
 
@@ -2358,9 +2503,8 @@ public class SimRecorder : MonoBehaviour
             Directory.CreateDirectory(targetFolderPath);
         }
 
-        uiController.showUI = false;
-
         List<SimulationConfig> simulations = new List<SimulationConfig>();
+        List<SimulationConfig> durationSources = lights != null ? new List<SimulationConfig>() : simulations;
         HashSet<string> seenCombinationKeys = new HashSet<string>();
         referenceDensityValues.Clear();
 
@@ -2370,14 +2514,6 @@ public class SimRecorder : MonoBehaviour
         string referenceFolderPath = Path.Combine(targetFolderPath, "NoRandomnessReferences");
         List<SimulationConfig> referenceSimulations = new List<SimulationConfig>();
         Dictionary<string, string> referenceFileByKey = new Dictionary<string, string>();
-
-        if (combinationParam1Values == null || combinationParam1Values.Length == 0 || combinationParam2Values == null || combinationParam2Values.Length == 0 || combinationParam3Values == null || combinationParam3Values.Length == 0)
-        {
-            Debug.LogWarning("[SimRecorder] One or more combination value arrays are empty; nothing to record.");
-            isRecording = false;
-            hideOverlayText = false;
-            yield break;
-        }
 
         // Spawn layouts, one set per motion type. Each type spawns in its own area, so a single
         // shared set would start every type from wherever the first type happens to spawn. A list
@@ -2389,7 +2525,7 @@ public class SimRecorder : MonoBehaviour
         {
             if (layoutsByType.ContainsKey(layoutType)) continue;
 
-            if (!combinationsUseSpawnLayouts)
+            if (!useSpawnLayouts)
             {
                 List<SpawnLayout> freshRuns = new List<SpawnLayout>();
                 for (int repeat = 0; repeat < Mathf.Max(1, combinationsRepetitions); repeat++)
@@ -2417,22 +2553,19 @@ public class SimRecorder : MonoBehaviour
                 // Per-type prefix, so the four sets in a four-type batch cannot overwrite each
                 // other and each name says which type it belongs to.
                 yield return CaptureFreshLayouts(
-                    $"{timestampFolder}_{layoutType.ToString().ToLower()}", forType);
+                    $"{(lights != null ? "lightsync_" : "")}{timestampFolder}_{layoutType.ToString().ToLower()}", forType);
             }
 
             if (forType.Count == 0)
             {
                 Debug.LogError($"[SimRecorder] Could not obtain any spawn layouts for {layoutType}; aborting.");
-                uiController.showUI = true;
-                isRecording = false;
-                hideOverlayText = false;
                 yield break;
             }
 
             layoutsByType[layoutType] = forType;
         }
 
-        if (combinationsUseSpawnLayouts)
+        if (useSpawnLayouts)
         {
             foreach (KeyValuePair<SwarmType, List<SpawnLayout>> entry in layoutsByType)
             {
@@ -2445,7 +2578,8 @@ public class SimRecorder : MonoBehaviour
         }
 
         int combinationIndex = 0;
-        bool referenceFailed = false;
+        int clipIndex = 0;
+        bool batchStopped = false;
 
         // Upper bound on the number of clips (duplicate combinations are skipped as we go).
         int plannedCombinations = 0;
@@ -2458,9 +2592,10 @@ public class SimRecorder : MonoBehaviour
             plannedCombinations += conditions * layoutsByType[plannedType].Count;
         }
 
-        Debug.Log($"[SimRecorder] Combinations batch starting — up to {plannedCombinations} clips across types: {string.Join(", ", recordingTypes)}.");
+        int plannedClips = plannedCombinations * lightConditions.Length;
+        Debug.Log($"[SimRecorder] {paramFolderName} batch starting — up to {plannedClips} clips across types: {string.Join(", ", recordingTypes)}.");
 
-        for (int typeIndex = 0; typeIndex < recordingTypes.Count && !referenceFailed; typeIndex++)
+        for (int typeIndex = 0; typeIndex < recordingTypes.Count && !batchStopped; typeIndex++)
         {
             SwarmType swarmType = recordingTypes[typeIndex];
 
@@ -2470,15 +2605,15 @@ public class SimRecorder : MonoBehaviour
             Debug.Log($"[SimRecorder] === Motion type {typeIndex + 1}/{recordingTypes.Count}: {swarmType} " +
                       $"({layouts.Count} layout{(layouts.Count == 1 ? "" : "s")}) ===");
 
-            for (int param1Index = 0; param1Index < combinationParam1Values.Length && !referenceFailed; param1Index++)
+            for (int param1Index = 0; param1Index < combinationParam1Values.Length && !batchStopped; param1Index++)
             {
                 float currentParam1 = ResolveCombinationValue(swarmType, combinationParameter1, combinationParam1Values[param1Index]);
 
-                for (int param2Index = 0; param2Index < combinationParam2Values.Length && !referenceFailed; param2Index++)
+                for (int param2Index = 0; param2Index < combinationParam2Values.Length && !batchStopped; param2Index++)
                 {
                     float currentParam2 = ResolveCombinationValue(swarmType, combinationParameter2, combinationParam2Values[param2Index]);
 
-                    for (int param3Index = 0; param3Index < combinationParam3Values.Length && !referenceFailed; param3Index++)
+                    for (int param3Index = 0; param3Index < combinationParam3Values.Length && !batchStopped; param3Index++)
                     {
 
                         float currentParam3 = ResolveCombinationValue(swarmType, combinationParameter3, combinationParam3Values[param3Index]);
@@ -2498,7 +2633,7 @@ public class SimRecorder : MonoBehaviour
                             continue;
                         }
 
-                        for (int layoutIndex = 0; layoutIndex < layouts.Count; layoutIndex++)
+                        for (int layoutIndex = 0; layoutIndex < layouts.Count && !batchStopped; layoutIndex++)
                         {
                             SpawnLayout layout = layouts[layoutIndex];
                             Debug.Log($"[SimRecorder] Recording {combinationIndex + 1}/{plannedCombinations} — {combinationLabel}" +
@@ -2520,14 +2655,22 @@ public class SimRecorder : MonoBehaviour
                             activeSpawnLayoutFingerprint = runLayout.Fingerprint();
                             uiController.ApplySettingsToManager();
 
-                            string fileName = $"type_{swarmType.ToString().ToLower()}_{combinationParameter1.ToString().ToLower()}_{currentParam1:F2}_{combinationParameter2.ToString().ToLower()}_{currentParam2:F2}_{combinationParameter3.ToString().ToLower()}_{currentParam3:F2}";
+                            string fileName;
+                            if (lights != null)
+                            {
+                                // The run index identifies the combination and layout in batch_config.json.
+                                // Keep the disk name short for Unity Recorder's absolute path limit.
+                                fileName = $"type_{swarmType.ToString().ToLowerInvariant()}_run_{combinationIndex + 1:D4}";
+                            }
+                            else
+                            {
+                                fileName = $"type_{swarmType.ToString().ToLower()}_{combinationParameter1.ToString().ToLower()}_{currentParam1:F2}_{combinationParameter2.ToString().ToLower()}_{currentParam2:F2}_{combinationParameter3.ToString().ToLower()}_{currentParam3:F2}";
 
-                            // Without the layout in the name every layout of a combination would write to
-                            // the same file, and only the last would survive.
-                            if (layout != null) fileName += $"_{layout.layoutId}";
-                            else fileName += $"_repeat_{layoutIndex + 1:D2}";
-
-                            fileName = SanitizeFileName(fileName);
+                                // Without the layout in the name each repeat would overwrite its predecessor.
+                                if (layout != null) fileName += $"_{layout.layoutId}";
+                                else fileName += $"_repeat_{layoutIndex + 1:D2}";
+                                fileName = SanitizeFileName(fileName);
+                            }
 
                             // Reads the manager at call time, so the reference's config carries its zero
                             // randomness and the clip's carries the value it actually ran with.
@@ -2572,6 +2715,8 @@ public class SimRecorder : MonoBehaviour
                             string referenceFileName = SanitizeFileName(fileName + "_noRandomRef");
                             int referencesBefore = referenceSimulations.Count;
 
+                            lights?.Apply(LightSyncCondition.Baseline);
+
                             if (saveNoRandomnessReferences)
                             {
                                 yield return PrepareCombinationReference(runLayout, referenceFolderPath,
@@ -2585,7 +2730,8 @@ public class SimRecorder : MonoBehaviour
                             if (referenceSimulations.Count > referencesBefore)
                             {
                                 SimulationConfig savedReference = referenceSimulations[referenceSimulations.Count - 1];
-                                savedReference.pairedFileName = fileName;
+                                savedReference.pairedFileName = lights != null
+                                    ? LightSyncFileName(fileName, LightSyncCondition.Baseline) : fileName;
                                 referenceFileByKey[referenceKey] = referenceFileName;
                             }
 
@@ -2597,7 +2743,7 @@ public class SimRecorder : MonoBehaviour
                                     ReferenceKey(swarmManager.perceptionRadius, swarmManager.maxSpeed), out float reference) ||
                                  reference <= 0f))
                             {
-                                referenceFailed = true;
+                                batchStopped = true;
                                 Debug.LogError($"[SimRecorder] No settled no-randomness reference for {runLayout.layoutId}. " +
                                                "Combinations batch stopped before recording this clip. Check the density monitor " +
                                                "and reference settling settings or increase the recording duration cap. " +
@@ -2605,32 +2751,39 @@ public class SimRecorder : MonoBehaviour
                                 break;
                             }
 
-                            uiController.SetMotion(true);
+                            SimulationConfig sampledMotion = null;
+                            int sampledMotionCount = 0;
+                            if (lights != null && settings.endCondition == RecordingEndCondition.SampledOtherMotionDuration)
+                                TrySampleOtherMotion(durationSources, out sampledMotion, out sampledMotionCount);
+                            Random.State startRandomState = Random.state;
+                            referenceFileByKey.TryGetValue(referenceKey, out string pairedReference);
 
-                            // Apply this motion type's wall rules, then settle un-recorded before capture starts.
-                            yield return PrepareRecordingForMotionType();
+                            foreach (LightSyncCondition condition in lightConditions)
+                            {
+                                string clipName = fileName;
+                                if (lights != null)
+                                {
+                                    uiController.SpawnFromLayout(runLayout);
+                                    yield return null; // Remove the previous swarm before resuming physics.
+                                    Random.state = startRandomState;
+                                    clipName = LightSyncFileName(fileName, condition);
+                                }
+                                currentLightSyncCondition = condition;
 
-                            SimulationConfig config = buildConfig(fileName);
-                            if (referenceFileByKey.TryGetValue(referenceKey, out string pairedReference))
-                                config.pairedFileName = pairedReference;
-
-                            simulations.Add(config);
-
-#if UNITY_EDITOR
-                            RecorderController recorderController = StartClipRecorder(targetFolderPath, fileName, "Combinations Recorder");
-#else
-                            Debug.LogWarning("Unity Recorder is only available in the Editor interface.");
-#endif
-
-                            yield return RunRecordingWindow(targetFolderPath, fileName, batchSimulations: simulations);
-                            ApplyRecordingOutcome(config);
-
-#if UNITY_EDITOR
-                            recorderController.StopRecording();
-#endif
-
-                            uiController.SetMotion(false);
-                            Debug.Log($"[SimRecorder] Saved {swarmType} clip {combinationIndex + 1}/{plannedCombinations} ({lastEndReason}, {lastRecordedDuration:F2}s) → {fileName}.mp4");
+                                int completedBefore = simulations.Count;
+                                yield return RecordCombinationClip(targetFolderPath, clipName, buildConfig, pairedReference,
+                                    simulations, lights, condition, sampledMotion, sampledMotionCount);
+                                if (simulations.Count == completedBefore)
+                                {
+                                    batchStopped = true;
+                                    break;
+                                }
+                                if (condition == LightSyncCondition.Baseline)
+                                    durationSources.Add(simulations[simulations.Count - 1]);
+                                Debug.Log($"[SimRecorder] Saved {swarmType} clip {++clipIndex}/{plannedClips} " +
+                                          $"({lastEndReason}, {lastRecordedDuration:F2}s) → {clipName}.mp4");
+                            }
+                            currentLightSyncCondition = LightSyncCondition.Scene;
                             combinationIndex++;
                         }
                     }
@@ -2638,12 +2791,9 @@ public class SimRecorder : MonoBehaviour
             }
         }
 
-        activeSpawnLayoutId = null;
-        activeSpawnLayoutFingerprint = null;
-
         BatchConfig batchConfig = new BatchConfig
         {
-            batchType = "combinations",
+            batchType = lights != null ? "lightsync-combinations" : "combinations",
             folderName = paramFolderName,
             timestamp = timestampFolder,
             recordingTimePerSim = recordingTimePerSim,
@@ -2663,7 +2813,7 @@ public class SimRecorder : MonoBehaviour
         if (referenceSimulations.Count > 0)
         {
             BatchConfig referenceBatchConfig = JsonUtility.FromJson<BatchConfig>(configJson);
-            referenceBatchConfig.batchType = "combinations-no-randomness-references";
+            referenceBatchConfig.batchType = batchConfig.batchType + "-no-randomness-references";
             referenceBatchConfig.simulations = referenceSimulations.ToArray();
 
             if (!Directory.Exists(referenceFolderPath)) Directory.CreateDirectory(referenceFolderPath);
@@ -2672,14 +2822,65 @@ public class SimRecorder : MonoBehaviour
             Debug.Log($"[SimRecorder] Saved {referenceSimulations.Count} no-randomness references → {referenceFolderPath}");
         }
 
-        uiController.showUI = true;
-        uiController.SetMotion(false);
+        Debug.Log(batchStopped
+            ? $"[SimRecorder] {paramFolderName} stopped after {clipIndex} clips. See the preceding error. {targetFolderPath}"
+            : $"[SimRecorder] {paramFolderName} recording finished. {targetFolderPath}");
+    }
 
-        hideOverlayText = false;
-        isRecording = false;
-        Debug.Log(referenceFailed
-            ? "[SimRecorder] Combinations recording stopped: a required reference could not be measured."
-            : "[SimRecorder] Combinations recording finished.");
+    private static string LightSyncFileName(string stem, LightSyncCondition condition) =>
+        $"{stem}_lights_{condition.ToString().ToLowerInvariant()}";
+
+    private IEnumerator RecordCombinationClip(string folder, string fileName,
+        System.Func<string, SimulationConfig> buildConfig, string pairedReference, List<SimulationConfig> simulations,
+        LightSyncRecording lights, LightSyncCondition condition, SimulationConfig sampledMotion, int sampledMotionCount)
+    {
+        float previousCaptureDeltaTime = Time.captureDeltaTime;
+        SimulationConfig config = null;
+#if UNITY_EDITOR
+        RecorderController recorderController = null;
+#endif
+        try
+        {
+            if (lights != null)
+            {
+                Time.captureFramerate = recordingFrameRate;
+                yield return null;
+            }
+            uiController.SetMotion(true);
+            yield return PrepareRecordingForMotionType(matchWarmUpSteps: lights != null);
+
+            config = buildConfig(fileName);
+            config.pairedFileName = pairedReference;
+            lights?.Apply(condition);
+            lights?.Describe(config, condition);
+
+#if UNITY_EDITOR
+            recorderController = StartClipRecorder(folder, fileName, lights != null ? "LightSync Recorder" : "Combinations Recorder");
+            if (recorderController == null) yield break;
+#else
+            Debug.LogWarning("Unity Recorder is only available in the Editor interface.");
+#endif
+            yield return RunRecordingWindow(folder, fileName, batchSimulations: lights == null ? simulations : null,
+                sampledOtherMotion: sampledMotion, sampledOtherMotionCount: sampledMotionCount);
+            ApplyRecordingOutcome(config);
+        }
+        finally
+        {
+#if UNITY_EDITOR
+            recorderController?.StopRecording();
+#endif
+            uiController.SetMotion(false);
+            if (lights != null) Time.captureDeltaTime = previousCaptureDeltaTime;
+        }
+#if UNITY_EDITOR
+        string path = Path.Combine(folder, fileName + ".mp4");
+        if (!File.Exists(path) || new FileInfo(path).Length == 0)
+        {
+            Debug.LogError($"[SimRecorder] Unity Recorder did not write '{path}'.");
+            yield break;
+        }
+#endif
+        simulations.Add(config);
     }
 
     private IEnumerator SingleParameterBatchRecordCoroutine()
@@ -3501,10 +3702,13 @@ public class SimRecorder : MonoBehaviour
         return name;
     }
 
-    private static float ResolveCombinationValue(SwarmType swarmType, SwarmParameterToRecord parameter, float value)
+    internal const float CombinationRandomMovementBase = 20f;
+
+    internal static float ResolveCombinationValue(SwarmType swarmType, SwarmParameterToRecord parameter, float value,
+        float randomMovementBase = CombinationRandomMovementBase)
     {
         return swarmType == SwarmType.Random && parameter == SwarmParameterToRecord.RandomMovement
-            ? 20f + value
+            ? randomMovementBase + value
             : value;
     }
 }

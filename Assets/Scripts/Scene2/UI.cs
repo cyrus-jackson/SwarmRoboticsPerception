@@ -235,7 +235,9 @@ public class UI : MonoBehaviour
     /// routine. Everything else about a reset still happens: obstacle placement, walls, goal area,
     /// agent naming and the manager caches.
     /// </summary>
-    public void SpawnFromLayout(SpawnLayout layout)
+    public void SpawnFromLayout(SpawnLayout layout) => SpawnFromLayout(layout, 0f);
+
+    internal void SpawnFromLayout(SpawnLayout layout, float elevation)
     {
         if (layout == null || layout.Count == 0)
         {
@@ -265,7 +267,7 @@ public class UI : MonoBehaviour
         for (int i = 0; i < layout.Count; i++)
         {
             Vector2 p = layout.GetPosition(i);
-            activeAgents.Add(Instantiate(agentPrefab, new Vector3(p.x, p.y, 0f), Quaternion.identity));
+            activeAgents.Add(Instantiate(agentPrefab, new Vector3(p.x, p.y, elevation), Quaternion.identity));
         }
 
         FinaliseSpawn($"layout {layout.layoutId}");
@@ -606,6 +608,15 @@ public class UI : MonoBehaviour
             }
         }
 
+        if (GUILayout.Button("Record LightSync"))
+        {
+            SimRecorder recorder = GetComponent<SimRecorder>();
+            if (recorder == null) recorder = gameObject.AddComponent<SimRecorder>();
+            recorder.uiController = this;
+            recorder.swarmManager = swarmManager;
+            recorder.StartLightSyncRecording();
+        }
+
         if (GUILayout.Button("Batch Record Matched Start (same spawns)"))
         {
             SimRecorder recorder = GetComponent<SimRecorder>();
@@ -904,6 +915,8 @@ public class UI : MonoBehaviour
     /// <summary>How many agents were asked for.</summary>
     public int RequestedAgentCount => uiNumberOfAgents;
 
+    internal void SetRequestedAgentCount(int count) => uiNumberOfAgents = count;
+
     /// <summary>How many agents the spawn routine actually managed to place.</summary>
     public int SpawnedAgentCount => activeAgents != null ? activeAgents.Count : 0;
 
@@ -1114,6 +1127,19 @@ public class UI : MonoBehaviour
         }
         activeAgents.Clear();
 
+        Transform activeSpawnArea = ActivateSelectedSpawnArea();
+
+        if (agentPrefab == null || activeSpawnArea == null)
+        {
+            Debug.LogWarning("UI: Missing agent prefab or active spawn area!");
+            return;
+        }
+
+        SpawnAgentsInArea(activeSpawnArea);
+    }
+
+    internal Transform ActivateSelectedSpawnArea()
+    {
         Transform activeSpawnArea = null;
 
         if (selectedSwarmType == SwarmType.Dispersion || selectedSwarmType == SwarmType.Densification ||
@@ -1171,12 +1197,11 @@ public class UI : MonoBehaviour
             }
         }
 
-        if (agentPrefab == null || activeSpawnArea == null)
-        {
-            Debug.LogWarning("UI: Missing agent prefab or active spawn area!");
-            return;
-        }
+        return activeSpawnArea;
+    }
 
+    private void SpawnAgentsInArea(Transform activeSpawnArea)
+    {
         Vector3 center = activeSpawnArea.position;
 
         Transform activeObstacle = GetDefaultObstacle();
@@ -1665,8 +1690,11 @@ public class UI : MonoBehaviour
             Vector3 p = rb2D.transform.position;
             rb2D.position = new Vector2(p.x, p.y);
             rb2D.rotation = rb2D.transform.eulerAngles.z;
-            rb2D.linearVelocity = Vector2.zero;
-            rb2D.angularVelocity = 0f;
+            if (rb2D.bodyType != RigidbodyType2D.Static)
+            {
+                rb2D.linearVelocity = Vector2.zero;
+                rb2D.angularVelocity = 0f;
+            }
         }
 
         // Ensure collider bounds update immediately (avoids a one-frame mismatch).

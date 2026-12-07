@@ -3953,6 +3953,18 @@ PrefabInstance:
       propertyPath: m_LocalEulerAnglesHint.z
       value: 0
       objectReference: {fileID: 0}
+    - target: {fileID: 7310455206911824617, guid: 3cbd84be7f66c4f93b146cc033a6cdf9, type: 3}
+      propertyPath: onColor.b
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 7310455206911824617, guid: 3cbd84be7f66c4f93b146cc033a6cdf9, type: 3}
+      propertyPath: onColor.g
+      value: 0.17812467
+      objectReference: {fileID: 0}
+    - target: {fileID: 7310455206911824617, guid: 3cbd84be7f66c4f93b146cc033a6cdf9, type: 3}
+      propertyPath: onColor.r
+      value: 0
+      objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects: []

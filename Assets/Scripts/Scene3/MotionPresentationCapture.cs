@@ -82,16 +82,16 @@ internal sealed class MotionPresentationCapture
         return complete ? finalPath : partial;
     }
 
-    private static string Quote(string value) => "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+    internal static string Quote(string value) => "\"" + value.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
 
-    private static string FindFfmpeg()
+    internal static string FindFfmpeg()
     {
         string executable = Application.platform == RuntimePlatform.WindowsEditor ? "ffmpeg.exe" : "ffmpeg";
         var candidates = new List<string> { "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg" };
         candidates.AddRange((Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
             .Where(path => !string.IsNullOrWhiteSpace(path)).Select(path => Path.Combine(path, executable)));
         string found = candidates.FirstOrDefault(File.Exists);
-        if (found == null) throw new FileNotFoundException("Install FFmpeg to join the motion recordings into one QuickTime MOV, then restart Unity.");
+        if (found == null) throw new FileNotFoundException("Install FFmpeg and restart Unity to export the recording.");
         return found;
     }
 }

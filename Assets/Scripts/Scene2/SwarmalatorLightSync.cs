@@ -35,6 +35,8 @@ internal sealed class SwarmalatorLightSync : SwarmLightSync
     private Random frequencyRandom;
     private Random noiseRandom;
 
+    internal void SetCoupling(float value) => coupling = Mathf.Clamp(value, -MaxCoupling, MaxCoupling);
+
     internal void ResetForSwarm(int seed)
     {
         frequencyRandom = new Random(seed ^ 0x2745391D);
