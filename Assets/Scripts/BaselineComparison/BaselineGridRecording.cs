@@ -9,29 +9,19 @@ using System.Text;
 using System.Threading.Tasks;
 using UnityEngine;
 
-/// <summary>Exports one pass of the four source clips in the same order as the Game view.</summary>
+/// <summary>Exports one pass of the source clips in the same order as the Game view.</summary>
 internal static class BaselineGridRecording
 {
     private static readonly Dictionary<string, Task<(string path, bool alreadyRecorded)>> Pending =
         new Dictionary<string, Task<(string path, bool alreadyRecorded)>>();
 
-    internal static Task<(string path, bool alreadyRecorded)> Start(string[] clips, int frameRate)
+    internal static Task<(string path, bool alreadyRecorded)> Start(string[] clips, int frameRate, string output = null)
     {
         foreach (string clip in clips)
             if (!File.Exists(clip)) throw new FileNotFoundException($"Could not find '{clip}'.");
 
-        string project = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
-        string projectPrefix = project + Path.DirectorySeparatorChar;
-        string folderName = new DirectoryInfo(Path.GetDirectoryName(clips[0])).Name;
-        string[] sourceIds = Array.ConvertAll(clips, clip =>
-            clip.StartsWith(projectPrefix, StringComparison.Ordinal) ? clip.Substring(projectPrefix.Length) : clip);
-        string digest;
-        using (var sha = SHA256.Create())
-            digest = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(string.Join("\0", sourceIds))), 0, 8)
-                .Replace("-", "").ToLowerInvariant();
-
-        string folder = Path.Combine(project, "Grid Recordings", "Baseline Comparison", folderName);
-        string output = Path.Combine(folder, $"grid_{digest}.mp4");
+        output ??= OutputPath(clips, Path.Combine("Grid Recordings", "Baseline Comparison",
+            new DirectoryInfo(Path.GetDirectoryName(clips[0])).Name));
         lock (Pending)
         {
             if (File.Exists(output)) return Task.FromResult((output, true));
@@ -40,7 +30,7 @@ internal static class BaselineGridRecording
             string ffmpeg = MotionPresentationCapture.FindFfmpeg();
             var export = Task.Run(() =>
             {
-                try { return Export(ffmpeg, clips, frameRate, folder, output); }
+                try { return Export(ffmpeg, clips, frameRate, Path.GetDirectoryName(output), output); }
                 finally
                 {
                     lock (Pending) Pending.Remove(output);
@@ -49,6 +39,20 @@ internal static class BaselineGridRecording
             Pending.Add(output, export);
             return export;
         }
+    }
+
+    internal static string OutputPath(string[] clips, string projectRelativeFolder, string fileStem = "grid")
+    {
+        string project = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+        string projectPrefix = project + Path.DirectorySeparatorChar;
+        string[] sourceIds = Array.ConvertAll(clips, clip =>
+            clip.StartsWith(projectPrefix, StringComparison.Ordinal) ? clip.Substring(projectPrefix.Length) : clip);
+        string digest;
+        using (var sha = SHA256.Create())
+            digest = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(string.Join("\0", sourceIds))), 0, 8)
+                .Replace("-", "").ToLowerInvariant();
+
+        return Path.Combine(project, projectRelativeFolder, $"{fileStem}_{digest}.mp4");
     }
 
     private static (string path, bool alreadyRecorded) Export(string ffmpeg, string[] clips, int frameRate,

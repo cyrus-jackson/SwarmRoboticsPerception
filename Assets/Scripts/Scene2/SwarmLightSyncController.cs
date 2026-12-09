@@ -13,6 +13,8 @@ public sealed class SwarmLightSyncController : MonoBehaviour
         RandomLights
     }
 
+    internal enum RecordingMode { NoLight, Synchronous, RandomLights }
+
     private static readonly LightModel[] TabModels = { LightModel.Swarmalator, LightModel.RandomLights, LightModel.Firefly };
     private static readonly string[] TabLabels = { "Swarmalator", "Random Lights", "Firefly" };
 
@@ -53,21 +55,23 @@ public sealed class SwarmLightSyncController : MonoBehaviour
 
     private readonly List<Robot> robots = new List<Robot>();
     private readonly RandomLightSync randomLights = new RandomLightSync();
+    private readonly RandomLightSync recordingRandomLights = new RandomLightSync();
     private readonly SwarmalatorLightSync recordingSwarmalator = new SwarmalatorLightSync();
     private SwarmManager recordingSwarm;
-    private bool recordingLightsEnabled;
-    private bool recordingScatter;
+    private RecordingMode recordingMode;
     private float recordingPeriod;
     private float recordingDutyCycle;
     private int recordingSeed;
     private SwarmalatorLightSync ActiveSwarmalator => recordingSwarm != null ? recordingSwarmalator : swarmalator;
-    private SwarmLightSync CurrentModel => recordingSwarm != null ? recordingSwarmalator : lightModel switch
+    private RandomLightSync ActiveRandomLights => recordingSwarm != null ? recordingRandomLights : randomLights;
+    private SwarmLightSync CurrentModel => recordingSwarm != null ? RecordingModel : lightModel switch
     {
         LightModel.Firefly => firefly,
         LightModel.RandomLights => randomLights,
         _ => swarmalator
     };
-    private bool LightsEnabled => recordingSwarm != null ? recordingLightsEnabled : lightSyncEnabled;
+    private SwarmLightSync RecordingModel => recordingMode == RecordingMode.RandomLights ? recordingRandomLights : recordingSwarmalator;
+    private bool LightsEnabled => recordingSwarm != null ? recordingMode != RecordingMode.NoLight : lightSyncEnabled;
     private LightModel? pendingLightModel;
     private GameObject[] trackedAgents;
     private System.Random random;
@@ -133,16 +137,15 @@ public sealed class SwarmLightSyncController : MonoBehaviour
         UpdateLights();
     }
 
-    internal void SetRecordingLights(SwarmManager swarm, bool lightsOn, bool scatter, float coupling,
+    internal void SetRecordingLights(SwarmManager swarm, RecordingMode mode,
         float blinkPeriod, float blinkDutyCycle, int phaseSeed)
     {
         recordingSwarm = swarm;
-        recordingLightsEnabled = lightsOn;
-        recordingScatter = scatter;
+        recordingMode = mode;
         recordingPeriod = blinkPeriod;
-        recordingDutyCycle = blinkDutyCycle;
+        recordingDutyCycle = Mathf.Clamp01(blinkDutyCycle);
         recordingSeed = phaseSeed;
-        recordingSwarmalator.SetCoupling(coupling);
+        recordingSwarmalator.SetCoupling(0f);
         RestartClocks();
     }
 
@@ -234,7 +237,7 @@ public sealed class SwarmLightSyncController : MonoBehaviour
             int activeSeed = recordingSwarm != null ? recordingSeed : seed;
             random = new System.Random(activeSeed);
             ActiveSwarmalator.ResetForSwarm(activeSeed);
-            if (recordingSwarm == null) randomLights.ResetForSwarm(activeSeed);
+            ActiveRandomLights.ResetForSwarm(activeSeed);
         }
 
         List<Robot> next = new List<Robot>(agents != null ? agents.Length : 0);
@@ -286,11 +289,11 @@ public sealed class SwarmLightSyncController : MonoBehaviour
         {
             agent = agent,
             blinker = agent != null ? agent.GetComponent<AgentBlinker>() : null,
-            clock = (recordingSwarm != null ? recordingScatter : scatterAtSpawn) ? clock : 0f,
+            clock = recordingSwarm == null && scatterAtSpawn ? clock : 0f,
             randomSample = randomSample,
             naturalFrequencySample = ActiveSwarmalator.SampleFrequencyFactor(),
         };
-        if (recordingSwarm == null) randomLights.InitializeRobot(robot);
+        ActiveRandomLights.InitializeRobot(robot);
         return robot;
     }
 

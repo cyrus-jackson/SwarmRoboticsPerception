@@ -2,6 +2,7 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using System.Collections;
 using System.Collections.Generic;
+using System.Text.RegularExpressions;
 
 public enum SwarmType
 {
@@ -339,9 +340,10 @@ public class UI : MonoBehaviour
 
     /// <summary>
     /// Enables every wall, then disables the ones whose names match the supplied list
-    /// (case-insensitive, surrounding whitespace ignored). Returns the names actually disabled.
+    /// (case-insensitive, surrounding whitespace ignored). Recording rules can also match
+    /// numbered copies such as Wall4 (1). Returns the names actually disabled.
     /// </summary>
-    public List<string> ApplyWallsDisabledByName(List<string> wallNamesToDisable)
+    public List<string> ApplyWallsDisabledByName(List<string> wallNamesToDisable, bool includeNumberedCopies = false)
     {
         EnableAllWalls();
 
@@ -361,12 +363,16 @@ public class UI : MonoBehaviour
                 {
                     if (wall == null) continue;
 
-                    if (string.Equals(wall.name, targetName, System.StringComparison.OrdinalIgnoreCase))
-                    {
-                        wall.gameObject.SetActive(false);
-                        disabledWalls.Add(wall.name);
-                        matched = true;
-                    }
+                    string wallName = wall.name;
+                    bool exactMatch = string.Equals(wallName, targetName, System.StringComparison.OrdinalIgnoreCase);
+                    bool copyMatch = includeNumberedCopies && !exactMatch && string.Equals(
+                        Regex.Replace(wallName, @" \([0-9]+\)$", ""), targetName, System.StringComparison.OrdinalIgnoreCase);
+                    if (!exactMatch && !copyMatch) continue;
+
+                    matched = true;
+                    if (!wall.gameObject.activeSelf) continue;
+                    wall.gameObject.SetActive(false);
+                    disabledWalls.Add(wallName);
                 }
             }
 
@@ -608,13 +614,10 @@ public class UI : MonoBehaviour
             }
         }
 
-        if (GUILayout.Button("Record LightSync"))
+        if (GUILayout.Button("Record Light Sync"))
         {
-            SimRecorder recorder = GetComponent<SimRecorder>();
-            if (recorder == null) recorder = gameObject.AddComponent<SimRecorder>();
-            recorder.uiController = this;
-            recorder.swarmManager = swarmManager;
-            recorder.StartLightSyncRecording();
+            if (!TryGetComponent(out LightRecorder recorder)) recorder = gameObject.AddComponent<LightRecorder>();
+            recorder.Record();
         }
 
         if (GUILayout.Button("Batch Record Matched Start (same spawns)"))

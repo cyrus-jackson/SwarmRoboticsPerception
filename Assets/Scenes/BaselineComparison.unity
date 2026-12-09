@@ -300,7 +300,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: a4ee0bb5e18142538692cf384c64a535, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::BaselineComparisonPlayer
-  batchFolder: Assets/SimulationRecordings/LightSync/20261203_145931
+  batchFolder: Assets/SimulationRecordings/LightSync/20261208_071646_619
   selectedComparison: 
   selectedColumns: []
 --- !u!1660057539 &9223372036854775807

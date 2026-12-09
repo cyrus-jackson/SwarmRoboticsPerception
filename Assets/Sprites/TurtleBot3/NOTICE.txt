@@ -12,5 +12,5 @@ Copyright ROBOTIS CO., LTD. Licensed under the Apache License, Version 2.0
 the meshes were assembled, rendered from above and shaded in greyscale.
 
 Orientation: robot forward (+x in the ROS frame) points to the right (+X) of the image.
-Scale: 240 pixels per unit, so the robot's 178 mm wheel-to-wheel width spans 1 unit,
+Scale: 960 pixels per unit, so the robot's 178 mm wheel-to-wheel width spans 1 unit,
 the same footprint as the Circle sprite it replaces.

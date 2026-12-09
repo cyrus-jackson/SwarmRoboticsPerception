@@ -26,7 +26,7 @@ public sealed class BaselineComparisonPlayerEditor : Editor
         if (GUILayout.Button("Browse…", GUILayout.Width(75)))
         {
             string start = string.IsNullOrWhiteSpace(path) ? Application.dataPath : Path.GetFullPath(path);
-            string selected = EditorUtility.OpenFolderPanel("Choose a LightSync batch", Directory.Exists(start) ? start : Application.dataPath, "");
+            string selected = EditorUtility.OpenFolderPanel("Choose a LightSync folder", Directory.Exists(start) ? start : Application.dataPath, "");
             if (!string.IsNullOrEmpty(selected))
             {
                 string relative = FileUtil.GetProjectRelativePath(selected);
@@ -53,10 +53,12 @@ public sealed class BaselineComparisonPlayerEditor : Editor
                 comparison.stringValue = next == 0 ? "" : options[next - 1].id;
         }
 
-        serializedObject.ApplyModifiedProperties();
+        bool changed = serializedObject.ApplyModifiedProperties();
+        if (changed && Application.isPlaying && error == null && !string.IsNullOrWhiteSpace(path))
+            ((BaselineComparisonPlayer)target).ApplySelection();
         EditorGUILayout.BeginHorizontal();
         if (GUILayout.Button("Refresh Choices")) RefreshOptions(path);
-        using (new EditorGUI.DisabledScope(!Application.isPlaying || string.IsNullOrWhiteSpace(path)))
+        using (new EditorGUI.DisabledScope(recording || !Application.isPlaying || string.IsNullOrWhiteSpace(path)))
         {
             if (GUILayout.Button("Apply Selection"))
                 ((BaselineComparisonPlayer)target).ApplySelection();
@@ -66,7 +68,8 @@ public sealed class BaselineComparisonPlayerEditor : Editor
         var player = (BaselineComparisonPlayer)target;
         using (new EditorGUI.DisabledScope(recording || string.IsNullOrWhiteSpace(path)))
         {
-            if (GUILayout.Button("Record Grid Once")) RecordGrid(player);
+            if (GUILayout.Button("Record Grid Once")) RecordGrid(player, all: false);
+            if (GUILayout.Button("Record All Combinations")) RecordGrid(player, all: true);
         }
         if (!string.IsNullOrEmpty(recordingMessage))
             EditorGUILayout.HelpBox(recordingMessage, recordingMessageType);
@@ -76,23 +79,35 @@ public sealed class BaselineComparisonPlayerEditor : Editor
         if (previous || nextComparison)
         {
             EditorGUILayout.BeginHorizontal();
-            using (new EditorGUI.DisabledScope(!previous))
+            using (new EditorGUI.DisabledScope(recording || !previous))
                 if (GUILayout.Button("Previous Comparison")) player.MoveLegacyComparison(-1);
-            using (new EditorGUI.DisabledScope(!nextComparison))
+            using (new EditorGUI.DisabledScope(recording || !nextComparison))
                 if (GUILayout.Button("Next Comparison")) player.MoveLegacyComparison(1);
             EditorGUILayout.EndHorizontal();
         }
     }
 
-    private async void RecordGrid(BaselineComparisonPlayer player)
+    private async void RecordGrid(BaselineComparisonPlayer player, bool all)
     {
         recording = true;
-        recordingMessage = "Exporting one pass of the grid…";
+        recordingMessage = all ? "Preparing comparison exports…" : "Exporting one pass of the grid…";
         recordingMessageType = MessageType.Info;
         try
         {
-            var result = await player.RecordGridOnce();
-            recordingMessage = result.alreadyRecorded ? $"Already recorded\n{result.path}" : $"Saved\n{result.path}";
+            if (all)
+            {
+                var result = await player.RecordAllGrids((completed, total) =>
+                {
+                    recordingMessage = $"Exporting comparison {completed + 1} of {total}…";
+                    if (this != null) Repaint();
+                });
+                recordingMessage = $"Saved {result.saved} grids. Already recorded {result.existing}.";
+            }
+            else
+            {
+                var result = await player.RecordGridOnce();
+                recordingMessage = result.alreadyRecorded ? $"Already recorded\n{result.path}" : $"Saved\n{result.path}";
+            }
             Debug.Log($"[BaselineComparisonPlayer] {recordingMessage}", player);
         }
         catch (Exception exception)
