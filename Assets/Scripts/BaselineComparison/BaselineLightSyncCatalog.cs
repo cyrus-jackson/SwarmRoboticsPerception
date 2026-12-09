@@ -8,6 +8,8 @@ internal sealed class BaselineLightSyncCatalog
 {
     internal const string ManifestName = "batch_config.json";
     internal const string TripletBatchType = "lightsync-triplets";
+    /// <summary>Synchronous and Random Lights clips that each start from their own random layout.</summary>
+    internal const string FreshPairBatchType = "lightsync-fresh-pairs";
 
     internal enum Condition { Sync, NonSync, Unison, Baseline, NoLight, Synchronous, RandomLights }
 
@@ -15,6 +17,8 @@ internal sealed class BaselineLightSyncCatalog
         { Condition.Sync, Condition.NonSync, Condition.Unison, Condition.Baseline };
     private static readonly Condition[] TripletOrder =
         { Condition.NoLight, Condition.Synchronous, Condition.RandomLights };
+    private static readonly Condition[] FreshPairOrder =
+        { Condition.Synchronous, Condition.RandomLights };
 
     internal static string LabelFor(Condition condition) => condition switch
     {
@@ -53,20 +57,24 @@ internal sealed class BaselineLightSyncCatalog
         }
 
         internal bool IsTriplet => conditions == TripletOrder;
+        internal bool IsFreshPair => conditions == FreshPairOrder;
+        /// <summary>Shown beside its Study 1 clip, grouped by motion and parameters rather than by batch.</summary>
+        internal bool HasDotVideo => IsTriplet || IsFreshPair;
         internal int Repeat => clips[0].lightSyncRepeat;
         internal string DotVideo => BaselineComparisonBatch.ResolvePath(clips[0].lightSyncDotVideo);
-        internal string Key => IsTriplet
-            ? FormattableString.Invariant($"{motion}|{clips[0].maxSpeed:R}|{clips[0].perceptionRadius:R}|{clips[0].randomMovement:R}") + ExtraAxes(forKey: true) : id;
+        internal string Key => HasDotVideo
+            ? (IsFreshPair ? "fresh|" : "") +
+              FormattableString.Invariant($"{motion}|{clips[0].maxSpeed:R}|{clips[0].perceptionRadius:R}|{clips[0].randomMovement:R}") + ExtraAxes(forKey: true) : id;
 
         internal string Title => $"{BaselineComparisonBatch.MotionLabel(motion)} · Speed {clips[0].maxSpeed:0.##}" +
             $" · Perception {clips[0].perceptionRadius:0.##} · Noise {clips[0].randomMovement:0.##}" + ExtraAxes(forKey: false);
-        internal string Label => IsTriplet ? Title : $"{Title} · {clips[0].spawnLayoutId}";
+        internal string Label => HasDotVideo ? Title : $"{Title} · {clips[0].spawnLayoutId}";
 
         internal string[] ClipPaths => Array.ConvertAll(clips, clip => Path.Combine(folder, clip.fileName + ".mp4"));
 
         private string ExtraAxes(bool forKey)
         {
-            if (!IsTriplet) return "";
+            if (!HasDotVideo) return "";
             var clip = clips[0];
             var axes = new[] { (clip.parameter1, clip.parameter1Value), (clip.parameter2, clip.parameter2Value),
                 (clip.parameter3, clip.parameter3Value) };
@@ -86,8 +94,9 @@ internal sealed class BaselineLightSyncCatalog
             if (Array.Exists(clips, clip => clip == null)) return false;
             var baseline = clips[0];
             foreach (var clip in clips)
-                if (clip.spawnLayoutId != baseline.spawnLayoutId ||
-                    clip.spawnLayoutFingerprint != baseline.spawnLayoutFingerprint ||
+                // Fresh pairs start every clip from its own layout on purpose; every other kind shares one.
+                if ((!IsFreshPair && (clip.spawnLayoutId != baseline.spawnLayoutId ||
+                    clip.spawnLayoutFingerprint != baseline.spawnLayoutFingerprint)) ||
                     clip.perceptionRadius != baseline.perceptionRadius || clip.maxSpeed != baseline.maxSpeed ||
                     clip.randomMovement != baseline.randomMovement || clip.numAgents != baseline.numAgents ||
                     clip.cohesion != baseline.cohesion || clip.separation != baseline.separation ||
@@ -96,7 +105,7 @@ internal sealed class BaselineLightSyncCatalog
                     clip.lightSyncRepeat != baseline.lightSyncRepeat || clip.lightSyncDotVideo != baseline.lightSyncDotVideo ||
                     !File.Exists(Path.Combine(folder, clip.fileName + ".mp4")))
                     return false;
-            return !IsTriplet || (Repeat > 0 && !string.IsNullOrWhiteSpace(baseline.lightSyncDotVideo) && File.Exists(DotVideo));
+            return !HasDotVideo || (Repeat > 0 && !string.IsNullOrWhiteSpace(baseline.lightSyncDotVideo) && File.Exists(DotVideo));
         }
     }
 
@@ -150,6 +159,7 @@ internal sealed class BaselineLightSyncCatalog
         {
             "lightsync-combinations" when includeLegacy => LegacyOrder,
             TripletBatchType => TripletOrder,
+            FreshPairBatchType => FreshPairOrder,
             _ => null
         };
         if (order == null && !includeLegacy) return new List<Group>();

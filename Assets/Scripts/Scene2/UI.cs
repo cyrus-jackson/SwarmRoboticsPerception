@@ -620,6 +620,12 @@ public class UI : MonoBehaviour
             recorder.Record();
         }
 
+        if (GUILayout.Button("LightSync (Test)"))
+        {
+            if (!TryGetComponent(out LightRecorder recorder)) recorder = gameObject.AddComponent<LightRecorder>();
+            recorder.RecordTest();
+        }
+
         if (GUILayout.Button("Batch Record Matched Start (same spawns)"))
         {
             SimRecorder recorder = GetComponent<SimRecorder>();

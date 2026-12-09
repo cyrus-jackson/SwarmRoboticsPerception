@@ -14,7 +14,12 @@ using Simulation = SimRecorder.SimulationConfig;
 using Random = UnityEngine.Random;
 #endif
 
-/// <summary>Records live TurtleBot simulations with one shared starting layout per motion type and repeat.</summary>
+/// <summary>
+/// Records the Study 2 light clips. Every clip starts from its own fresh random layout, spawned and warmed up the way
+/// the Study 1 Combinations batch did it. Only the motion parameters are shared with the matching Study 1 clip, which
+/// the Baseline Comparison player shows beside them. As in Study 1, Random is recorded last and each Random clip
+/// takes the length of a randomly chosen finished non-Random clip of this batch.
+/// </summary>
 [DisallowMultipleComponent, RequireComponent(typeof(UI))]
 public sealed class LightRecorder : MonoBehaviour
 {
@@ -22,14 +27,14 @@ public sealed class LightRecorder : MonoBehaviour
     public sealed class MotionLayout
     {
         public SwarmType motion;
-        [Tooltip("Optional dot clip filename or stem. Uses the same settings to choose a layout for each repeat. Empty uses the first clip per motion and repeat.")]
-        public string sourceClip;
     }
 
-    [Header("Dot batch and layouts")]
+    [Header("Study 1 batch")]
     [SerializeField] private string sourceBatchFolder = "Assets/SimulationRecordings/Combinations/20261009_113950";
-    [SerializeField, Tooltip("Record a separate starting layout per motion for each listed dot repeat.")]
+    [SerializeField, Tooltip("Study 1 repeats to pair with. Each repeat records one clip per motion, setting and light " +
+        "condition, each from its own fresh layout. The Study 1 clip of the same repeat is shown beside them.")]
     private int[] sourceRepeats = { 1 };
+    [Tooltip("Motion types to record.")]
     public MotionLayout[] motionLayouts =
     {
         new MotionLayout { motion = SwarmType.Flocking },
@@ -50,12 +55,30 @@ public sealed class LightRecorder : MonoBehaviour
     [Header("Lights and random seeds")]
     [SerializeField, Min(0.05f)] private float blinkPeriod = 1f;
     [SerializeField, Range(0.05f, 0.95f)] private float dutyCycle = 0.5f;
-    [SerializeField] private int lightSeed = 1;
-    [SerializeField, Tooltip("Generates a reproducible motion seed for each independently simulated clip.")]
+    [SerializeField, Tooltip("Generates a reproducible light phase seed for each clip.")]
+    private int lightSeed = 1;
+    [SerializeField, Tooltip("Generates a reproducible seed for each clip's layout and motion.")]
     private int motionSeed = 1;
 
+    [Header("Output")]
+    [SerializeField, Tooltip("Folder under the recorder's save folder for Record Light Sync. Recording refuses to start " +
+        "if it already holds clips, so a finished study is never overwritten.")]
+    private string studyFolder = "LightSync/Study2";
+
+    [Header("Test recording (finalized parameters only)")]
+    [Tooltip("Noise for the test batch. Random motion still adds 20, as in Study 1.")]
+    public float testRandomMovement = 0f;
+    public float testPerceptionRadius = 4f;
+    public float testMaxSpeed = 1.5f;
+
     [ContextMenu("Record Light Sync")]
-    public void Record()
+    public void Record() => Record(test: false);
+
+    /// <summary>Records at the test parameters only, into LightSyncTest instead of LightSync.</summary>
+    [ContextMenu("Record Light Sync (Test)")]
+    public void RecordTest() => Record(test: true);
+
+    private void Record(bool test)
     {
 #if UNITY_EDITOR
         if (!Application.isPlaying || !isActiveAndEnabled) return;
@@ -65,18 +88,30 @@ public sealed class LightRecorder : MonoBehaviour
         UI ui = GetComponent<UI>();
         try
         {
-            var source = ReadSource(gameObject.scene.name);
+            float[] first = test ? TestValues(combinationParameter1, combinationParam1Values) : combinationParam1Values;
+            float[] second = test ? TestValues(combinationParameter2, combinationParam2Values) : combinationParam2Values;
+            float[] third = test ? TestValues(combinationParameter3, combinationParam3Values) : combinationParam3Values;
+            var source = ReadSource(first, second, third);
             if (ui.swarmManager == null || ui.agentPrefab == null || !ui.agentPrefab.TryGetComponent<AgentBlinker>(out _))
-                throw new InvalidOperationException("The scene needs a swarm and a TurtleBot prefab with an AgentBlinker.");
+                throw new InvalidOperationException("The scene needs a swarm and an agent prefab with an AgentBlinker.");
 
             SwarmLightSyncController.EnsureExists();
             var lights = FindAnyObjectByType<SwarmLightSyncController>();
             if (lights == null || !lights.isActiveAndEnabled)
                 throw new InvalidOperationException("The scene needs an active light controller.");
 
+            // Test runs get a new timestamped folder each time; the study goes to its one fixed folder.
+            string relative = test ? Path.Combine("LightSyncTest", DateTime.Now.ToString("yyyyMMdd_HHmmss_fff")) : studyFolder;
+            if (string.IsNullOrWhiteSpace(relative) || Path.IsPathRooted(relative) || relative.Split('/', '\\').Contains(".."))
+                throw new InvalidOperationException("Enter a study folder inside the save folder, such as LightSync/Study2.");
+            string folder = Path.Combine(Application.dataPath, recorder.saveFolder, relative);
+            if (Directory.Exists(folder) && Directory.EnumerateFiles(folder).Any(file => !file.EndsWith(".meta", StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException($"'{ProjectPath(folder)}' already holds recordings. Move or rename it, " +
+                    "or change Study Folder, before recording again.");
+
             recorder.uiController = ui;
             recorder.swarmManager = ui.swarmManager;
-            recorder.StartMatchedRecordingBatch(() => RecordBatch(recorder, lights, source));
+            recorder.StartMatchedRecordingBatch(() => RecordBatch(recorder, lights, source, folder));
         }
         catch (Exception exception)
         {
@@ -91,7 +126,6 @@ public sealed class LightRecorder : MonoBehaviour
     private const string RepeatMarker = "_repeat_";
     private static readonly (Condition condition, LightMode lightMode)[] Conditions =
     {
-        (Condition.NoLight, LightMode.NoLight),
         (Condition.Synchronous, LightMode.Synchronous),
         (Condition.RandomLights, LightMode.RandomLights),
     };
@@ -114,10 +148,18 @@ public sealed class LightRecorder : MonoBehaviour
         internal int repeat;
         internal Simulation settings;
         internal string video;
-        internal SpawnLayout opening;
     }
 
-    private List<Take> ReadSource(string sceneName)
+    private float[] TestValues(Parameter axis, float[] configured) => axis switch
+    {
+        Parameter.RandomMovement => new[] { testRandomMovement },
+        Parameter.PerceptionRad => new[] { testPerceptionRadius },
+        Parameter.MaxSpeed => new[] { testMaxSpeed },
+        _ => configured
+    };
+
+    /// <summary>Finds the Study 1 clip for every repeat, motion and setting. It supplies the parameters, not the layout.</summary>
+    private List<Take> ReadSource(float[] param1Values, float[] param2Values, float[] param3Values)
     {
         string folder = BaselineComparisonBatch.ResolvePath(sourceBatchFolder);
         var manifest = JsonUtility.FromJson<Manifest>(File.ReadAllText(Path.Combine(folder, BaselineLightSyncCatalog.ManifestName)));
@@ -128,16 +170,14 @@ public sealed class LightRecorder : MonoBehaviour
             throw new InvalidDataException("Enter unique, positive source repeats.");
         if (motionLayouts == null || motionLayouts.Length == 0 || motionLayouts.Any(layout => layout == null) ||
             motionLayouts.Select(layout => layout.motion).Distinct().Count() != motionLayouts.Length)
-            throw new InvalidDataException("Select each motion type once and choose its layout source.");
+            throw new InvalidDataException("Select each motion type once.");
 
         Parameter[] axes = { combinationParameter1, combinationParameter2, combinationParameter3 };
         if (axes.Distinct().Count() != axes.Length)
             throw new InvalidDataException("Choose three different sweep parameters.");
-        float[] first = ReadAxis(combinationParam1Values, axes[0]);
-        float[] second = ReadAxis(combinationParam2Values, axes[1]);
-        float[] third = ReadAxis(combinationParam3Values, axes[2]);
-        Parameter[] fixedAxes = new[] { Parameter.RandomMovement, Parameter.PerceptionRad, Parameter.MaxSpeed }
-            .Where(axis => !axes.Contains(axis)).ToArray();
+        float[] first = ReadAxis(param1Values, axes[0]);
+        float[] second = ReadAxis(param2Values, axes[1]);
+        float[] third = ReadAxis(param3Values, axes[2]);
 
         var takes = new List<Take>();
         foreach (int repeat in sourceRepeats)
@@ -145,14 +185,8 @@ public sealed class LightRecorder : MonoBehaviour
         {
             Simulation[] settings = manifest.simulations.Where(entry => entry != null && entry.swarmType == layout.motion.ToString() &&
                 ReadRepeat(entry.fileName) == repeat).ToArray();
-            string chosen = LayoutClipKey(layout.sourceClip);
-            Simulation anchor = string.IsNullOrEmpty(chosen) ? settings.FirstOrDefault() :
-                Array.Find(settings, entry => LayoutClipKey(entry.fileName) == chosen);
-            if (anchor == null)
-                throw new InvalidDataException($"No layout source for {layout.motion}, repeat {repeat:00}.");
-            SpawnLayout opening = ReadOpening(folder, anchor, sceneName);
-            Simulation[] candidates = settings.Where(entry => fixedAxes.All(axis =>
-                Mathf.Approximately(ParameterValue(entry, axis), ParameterValue(anchor, axis)))).ToArray();
+            if (settings.Length == 0)
+                throw new InvalidDataException($"No Study 1 clips for {layout.motion}, repeat {repeat:00}.");
             foreach (float a in first)
             foreach (float b in second)
             foreach (float c in third)
@@ -160,21 +194,25 @@ public sealed class LightRecorder : MonoBehaviour
                 float x = SimRecorder.ResolveCombinationValue(layout.motion, axes[0], a);
                 float y = SimRecorder.ResolveCombinationValue(layout.motion, axes[1], b);
                 float z = SimRecorder.ResolveCombinationValue(layout.motion, axes[2], c);
-                Simulation[] matches = candidates.Where(entry => Mathf.Approximately(ParameterValue(entry, axes[0]), x) &&
+                Simulation[] matches = settings.Where(entry => Mathf.Approximately(ParameterValue(entry, axes[0]), x) &&
                     Mathf.Approximately(ParameterValue(entry, axes[1]), y) && Mathf.Approximately(ParameterValue(entry, axes[2]), z)).ToArray();
                 if (matches.Length != 1)
-                    throw new InvalidDataException($"Expected one dot clip for {layout.motion}, repeat {repeat:00}, " +
+                    throw new InvalidDataException($"Expected one Study 1 clip for {layout.motion}, repeat {repeat:00}, " +
                         $"{axes[0]} {x}, {axes[1]} {y}, {axes[2]} {z}. Found {matches.Length}.");
                 Simulation dot = matches[0];
-                if (dot.numAgents != opening.Count || dot.envAvoidance != 0f || dot.obstacleRadius != 0f ||
-                    (layout.motion == SwarmType.Random && (!float.IsFinite(dot.recordedMotionDuration) || dot.recordedMotionDuration <= 0f)))
-                    throw new InvalidDataException($"The layout, duration, or obstacle settings cannot reproduce '{dot.fileName}'.");
+                if (dot.numAgents <= 0 || dot.envAvoidance != 0f || dot.obstacleRadius != 0f)
+                    throw new InvalidDataException($"The agent count or obstacle settings cannot reproduce '{dot.fileName}'.");
                 string video = DotPath(folder, dot, ".mp4");
-                if (!File.Exists(video)) throw new FileNotFoundException($"Missing original dot video '{video}'.");
-                takes.Add(new Take { motion = layout.motion, repeat = repeat, settings = dot, opening = opening, video = ProjectPath(video) });
+                if (!File.Exists(video)) throw new FileNotFoundException($"Missing original Study 1 video '{video}'.");
+                takes.Add(new Take { motion = layout.motion, repeat = repeat, settings = dot, video = ProjectPath(video) });
             }
         }
-        return takes;
+
+        // Random samples its length from this batch's finished non-Random clips, so it has to come last, as in Study 1.
+        // OrderBy is stable, so the other motions keep their configured order.
+        if (takes.Any(take => take.motion == SwarmType.Random) && takes.All(take => take.motion == SwarmType.Random))
+            throw new InvalidDataException("Random needs at least one other motion type in the batch to sample its length from.");
+        return takes.OrderBy(take => take.motion == SwarmType.Random ? 1 : 0).ToList();
     }
 
     private static float[] ReadAxis(float[] values, Parameter axis)
@@ -203,7 +241,7 @@ public sealed class LightRecorder : MonoBehaviour
     private static string DotPath(string folder, Simulation clip, string extension)
     {
         if (string.IsNullOrEmpty(clip.fileName) || Path.GetFileName(clip.fileName) != clip.fileName)
-            throw new InvalidDataException("A dot clip has invalid file metadata.");
+            throw new InvalidDataException("A Study 1 clip has invalid file metadata.");
         return Path.Combine(folder, clip.fileName + extension);
     }
 
@@ -214,28 +252,6 @@ public sealed class LightRecorder : MonoBehaviour
         return relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) ? path : relative.Replace('\\', '/');
     }
 
-    private static SpawnLayout ReadOpening(string folder, Simulation clip, string sceneName)
-    {
-        SwarmTrajectory trajectory = SwarmTrajectory.Load(DotPath(folder, clip, ".json"));
-        if (trajectory == null || trajectory.AgentCount != clip.numAgents || trajectory.header.sceneName != sceneName ||
-            string.IsNullOrEmpty(clip.spawnLayoutId))
-            throw new InvalidDataException($"The layout for '{clip.fileName}' does not match the scene or agent count.");
-        var opening = new SpawnLayout
-        {
-            layoutId = clip.spawnLayoutId + "_opening",
-            sceneName = sceneName,
-            swarmType = clip.swarmType,
-            agentCount = trajectory.AgentCount,
-        };
-        for (int agent = 0; agent < opening.agentCount; agent++)
-        {
-            Vector2 point = trajectory.GetPosition(0, agent);
-            opening.positions.Add(point.x);
-            opening.positions.Add(point.y);
-        }
-        return opening;
-    }
-
     private static int ReadRepeat(string clipName)
     {
         int index = clipName?.LastIndexOf(RepeatMarker, StringComparison.Ordinal) ?? -1;
@@ -243,53 +259,35 @@ public sealed class LightRecorder : MonoBehaviour
             CultureInfo.InvariantCulture, out int repeat) ? repeat : 0;
     }
 
-    private static string LayoutClipKey(string path)
+    private static void ConfigureMotion(UI ui, Take take)
     {
-        string name = Path.GetFileName(path?.Trim());
-        string extension = Path.GetExtension(name);
-        if (string.Equals(extension, ".json", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(extension, ".mp4", StringComparison.OrdinalIgnoreCase))
-            name = Path.GetFileNameWithoutExtension(name);
-        return ReadRepeat(name) > 0 ? name.Substring(0, name.LastIndexOf(RepeatMarker, StringComparison.Ordinal)) : name;
+        ui.SetRequestedAgentCount(take.settings.numAgents);
+        ui.SetParameter(Parameter.Cohesion, take.settings.cohesion);
+        ui.SetParameter(Parameter.Separation, take.settings.separation);
+        ui.SetParameter(Parameter.Alignment, take.settings.alignment);
+        ui.SetParameter(Parameter.Friction, take.settings.friction);
+        ui.SetParameter(Parameter.OverlapAvoidance, take.settings.overlapAvoidance);
+        ui.SetParameter(Parameter.SafetyDistance, take.settings.safetyDistance);
+        ui.SetParameter(Parameter.PerceptionRad, take.settings.perceptionRadius);
+        ui.SetParameter(Parameter.MaxSpeed, take.settings.maxSpeed);
+        ui.SetParameter(Parameter.RandomMovement, take.settings.randomMovement);
     }
 
-    private static void ConfigureMotion(UI ui, Take dot)
-    {
-        ui.SetRequestedAgentCount(dot.opening.Count);
-        ui.SetParameter(Parameter.Cohesion, dot.settings.cohesion);
-        ui.SetParameter(Parameter.Separation, dot.settings.separation);
-        ui.SetParameter(Parameter.Alignment, dot.settings.alignment);
-        ui.SetParameter(Parameter.Friction, dot.settings.friction);
-        ui.SetParameter(Parameter.OverlapAvoidance, dot.settings.overlapAvoidance);
-        ui.SetParameter(Parameter.SafetyDistance, dot.settings.safetyDistance);
-        ui.SetParameter(Parameter.PerceptionRad, dot.settings.perceptionRadius);
-        ui.SetParameter(Parameter.MaxSpeed, dot.settings.maxSpeed);
-        ui.SetParameter(Parameter.RandomMovement, dot.settings.randomMovement);
-    }
-
-    private static bool HasMatchingOpening(SwarmTrajectory trajectory, SpawnLayout opening)
-    {
-        if (trajectory.AgentCount != opening.Count) return false;
-        for (int agent = 0; agent < opening.Count; agent++)
-            if ((trajectory.GetPosition(0, agent) - opening.GetPosition(agent)).sqrMagnitude > 1e-10f) return false;
-        return true;
-    }
-
-    private IEnumerator RecordBatch(SimRecorder recorder, SwarmLightSyncController lights, List<Take> takes)
+    private IEnumerator RecordBatch(SimRecorder recorder, SwarmLightSyncController lights, List<Take> takes, string folder)
     {
         UI ui = recorder.uiController;
         Random.State previousRandom = Random.state;
         var motionSeeds = new System.Random(motionSeed);
+        var lightSeeds = new System.Random(lightSeed);
         bool previousTrajectoryCapture = recorder.captureTrajectories;
         recorder.captureTrajectories = true;
-        string folder = Path.Combine(Application.dataPath, recorder.saveFolder, "LightSync", DateTime.Now.ToString("yyyyMMdd_HHmmss_fff"));
         var manifest = new Manifest
         {
-            batchType = BaselineLightSyncCatalog.TripletBatchType,
+            batchType = BaselineLightSyncCatalog.FreshPairBatchType,
             frameRate = recorder.recordingFrameRate,
             sourceBatchFolder = this.sourceBatchFolder,
             sourceRepeats = takes.Select(take => take.repeat).Distinct().ToArray(),
-            layoutSource = "single-dot-opening-per-motion-and-repeat",
+            layoutSource = "fresh-random-spawn-per-clip",
             motionSource = "live-simulation",
             simulations = new List<Simulation>()
         };
@@ -297,51 +295,51 @@ public sealed class LightRecorder : MonoBehaviour
         try
         {
             Directory.CreateDirectory(folder);
-            string repeatList = string.Join(", ", manifest.sourceRepeats.Select(repeat => repeat.ToString("00")));
-            Debug.Log($"[LightRecorder] Recording {takes.Count * Conditions.Length} clips for source repeats {repeatList}. {folder}", this);
-            var savedLayouts = new HashSet<(SwarmType motion, int repeat)>();
-            foreach (Take dot in takes)
+            int total = takes.Count * Conditions.Length;
+            Debug.Log($"[LightRecorder] Recording {total} clips, each from its own random layout. {folder}", this);
+            for (int index = 0; index < takes.Count; index++)
             {
-                int run = manifest.simulations.Count / Conditions.Length + 1;
-                if (savedLayouts.Add((dot.motion, dot.repeat)))
-                    dot.opening.Save(Path.Combine(folder, $"{dot.motion.ToString().ToLowerInvariant()}_repeat_{dot.repeat:00}_layout.json"));
-                ui.SetSwarmType(dot.motion);
-                ConfigureMotion(ui, dot);
-                yield return recorder.PrepareMatchedLayout(dot.opening);
-                var triplet = new List<Simulation>(Conditions.Length);
-                string clipStem = ClipStem(dot);
+                Take take = takes[index];
+                ui.SetSwarmType(take.motion);
+                ConfigureMotion(ui, take);
+                yield return null;   // let the type switch take effect before spawning into it
+
+                string clipStem = ClipStem(take);
                 foreach (var (condition, lightMode) in Conditions)
                 {
                     int clipMotionSeed = motionSeeds.Next();
-                    ui.SpawnFromLayout(dot.opening);
-                    Simulation config = DescribeMotion(recorder.swarmManager, dot, ClipName(clipStem, condition), run);
+                    int clipLightSeed = lightSeeds.Next();
+                    string fileName = ClipName(clipStem, condition);
+
+                    // A fresh random spawn in this motion type's own area, as in Study 1. The seed makes it reproducible.
+                    Random.InitState(clipMotionSeed);
+                    ui.ResetScene();
+                    SpawnLayout layout = ui.CaptureSpawnLayout(fileName + "_layout");
+                    layout.Save(Path.Combine(folder, layout.layoutId + ".json"));
+                    yield return recorder.PrepareMatchedLayout(layout);
+
+                    Simulation config = DescribeMotion(recorder.swarmManager, take, layout, fileName, index + 1);
                     config.lightSyncCondition = condition.ToString();
-                    config.lightSyncBlinkPeriod = condition != Condition.NoLight ? blinkPeriod : 0f;
+                    config.lightSyncBlinkPeriod = blinkPeriod;
                     config.lightSyncDutyCycle = condition == Condition.Synchronous ? dutyCycle : 0f;
                     config.lightSyncMotionSeed = clipMotionSeed;
+                    config.lightSyncPhaseSeed = clipLightSeed;
+                    DescribeAgent(recorder.swarmManager, config);
 
                     bool saved = false;
-                    yield return recorder.RecordMatchedMotion(folder, config, dot.motion == SwarmType.Random ? dot.settings : null,
-                        () =>
-                        {
-                            Random.InitState(clipMotionSeed);
-                            lights.SetRecordingLights(recorder.swarmManager, lightMode, blinkPeriod, dutyCycle, lightSeed);
-                        }, () => saved = true);
+                    // Only the non-Random clips are offered to the sampler; Random clips are never sampled.
+                    yield return recorder.RecordFreshMotion(folder, config, manifest.simulations,
+                        () => lights.SetRecordingLights(recorder.swarmManager, lightMode, blinkPeriod, dutyCycle, clipLightSeed),
+                        () => saved = true);
                     if (!saved) yield break;
 
-                    SwarmTrajectory trajectory = SwarmTrajectory.Load(Path.Combine(folder, config.fileName + ".json"));
-                    if (trajectory == null || !HasMatchingOpening(trajectory, dot.opening))
-                    {
-                        Debug.LogError($"[LightRecorder] '{config.fileName}' did not open at the positions of '{dot.opening.layoutId}'.", this);
-                        yield break;
-                    }
-                    triplet.Add(config);
+                    manifest.simulations.Add(config);
+                    File.WriteAllText(Path.Combine(folder, BaselineLightSyncCatalog.ManifestName), JsonUtility.ToJson(manifest, true));
+                    Debug.Log($"[LightRecorder] Saved {manifest.simulations.Count}/{total}: {fileName} " +
+                        $"(layout {layout.Fingerprint()}). {folder}", this);
                 }
-
-                manifest.simulations.AddRange(triplet);
-                File.WriteAllText(Path.Combine(folder, BaselineLightSyncCatalog.ManifestName), JsonUtility.ToJson(manifest, true));
-                Debug.Log($"[LightRecorder] Verified {run}/{takes.Count} live triplets: {dot.motion}, repeat {dot.repeat:00}, radius {dot.settings.perceptionRadius}, speed {dot.settings.maxSpeed}, noise {dot.settings.randomMovement}. {folder}", this);
             }
+            Debug.Log($"[LightRecorder] Finished. Open this folder in the Baseline Comparison player: {ProjectPath(folder)}", this);
         }
         finally
         {
@@ -351,10 +349,10 @@ public sealed class LightRecorder : MonoBehaviour
         }
     }
 
-    private string ClipStem(Take dot)
+    private string ClipStem(Take take)
     {
-        Simulation settings = dot.settings;
-        string motion = dot.motion.ToString().ToLowerInvariant();
+        Simulation settings = take.settings;
+        string motion = take.motion.ToString().ToLowerInvariant();
         string stem = FormattableString.Invariant($"{motion}_s{settings.maxSpeed:R}_p{settings.perceptionRadius:R}_n{settings.randomMovement:R}");
         Parameter[] axes = { combinationParameter1, combinationParameter2, combinationParameter3 };
         Array.Sort(axes);
@@ -364,28 +362,61 @@ public sealed class LightRecorder : MonoBehaviour
                 continue;
             stem += FormattableString.Invariant($"_{axis.ToString().ToLowerInvariant()}{ParameterValue(settings, axis):R}");
         }
-        return stem + FormattableString.Invariant($"_r{dot.repeat:00}");
+        return stem + FormattableString.Invariant($"_r{take.repeat:00}");
+    }
+
+    /// <summary>Stores what the agents looked like and which physics material they used, read from a spawned agent.</summary>
+    private static void DescribeAgent(SwarmManager swarm, Simulation config)
+    {
+        GameObject agent = swarm.agents != null ? Array.Find(swarm.agents, candidate => candidate != null) : null;
+        if (agent == null) return;
+
+        if (agent.TryGetComponent(out SpriteRenderer body))
+        {
+            config.agentSprite = body.sprite != null ? body.sprite.name : null;
+            config.agentBodyColor = body.color;
+        }
+        config.agentScale = agent.transform.lossyScale.x;
+        if (agent.TryGetComponent(out CircleCollider2D circle))
+            config.agentColliderRadius = circle.radius * agent.transform.lossyScale.x;
+        // A collider's own material takes precedence over the Rigidbody2D's.
+        PhysicsMaterial2D material = circle != null && circle.sharedMaterial != null ? circle.sharedMaterial :
+            agent.TryGetComponent(out Rigidbody2D body2D) ? body2D.sharedMaterial : null;
+        config.agentPhysicsMaterial = material != null ? material.name : "none (Unity default)";
+        config.agentPhysicsFriction = material != null ? material.friction : -1f;
+        config.agentPhysicsBounciness = material != null ? material.bounciness : -1f;
+
+        if (agent.TryGetComponent(out AgentBlinker blinker))
+        {
+            config.lightOnColor = blinker.onColor;
+            config.lightSize = blinker.lightSize;
+            config.lightOffset = blinker.lightOffset;
+            config.lightUnderBody = blinker.lightUnderBody;
+            config.lightHalo = blinker.showHalo;
+            config.lightHaloSize = blinker.haloSize;
+            config.lightHaloIntensity = blinker.haloIntensity;
+        }
     }
 
     private static string ClipName(string stem, Condition condition) => $"{stem}_lights_{condition.ToString().ToLowerInvariant()}";
 
-    private Simulation DescribeMotion(SwarmManager swarm, Take dot, string fileName, int run) => new Simulation
+    private Simulation DescribeMotion(SwarmManager swarm, Take take, SpawnLayout layout, string fileName, int run) => new Simulation
     {
         fileName = fileName,
         variedParameter = "LightSync",
         variedParameterValue = run,
         parameter1 = combinationParameter1.ToString(),
-        parameter1Value = ParameterValue(dot.settings, combinationParameter1),
+        parameter1Value = ParameterValue(take.settings, combinationParameter1),
         parameter2 = combinationParameter2.ToString(),
-        parameter2Value = ParameterValue(dot.settings, combinationParameter2),
+        parameter2Value = ParameterValue(take.settings, combinationParameter2),
         parameter3 = combinationParameter3.ToString(),
-        parameter3Value = ParameterValue(dot.settings, combinationParameter3),
-        swarmType = dot.opening.swarmType,
-        spawnLayoutId = dot.opening.layoutId,
-        spawnLayoutFingerprint = dot.opening.Fingerprint(),
+        parameter3Value = ParameterValue(take.settings, combinationParameter3),
+        swarmType = take.motion.ToString(),
+        spawnLayoutId = layout.layoutId,
+        spawnLayoutFingerprint = layout.Fingerprint(),
         numAgents = swarm.agents.Length,
-        requestedAgents = dot.opening.Count,
-        agentSpawnShortfall = swarm.agents.Length != dot.opening.Count,
+        requestedAgents = take.settings.numAgents,
+        agentSpawnShortfall = swarm.agents.Length != take.settings.numAgents,
         obstacleName = swarm.centralObstacle != null ? swarm.centralObstacle.name : null,
         perceptionRadius = swarm.perceptionRadius,
         maxSpeed = swarm.maxSpeed,
@@ -396,9 +427,8 @@ public sealed class LightRecorder : MonoBehaviour
         friction = swarm.frictionIntensity,
         overlapAvoidance = swarm.overlappingAvoidanceIntensity,
         safetyDistance = swarm.safetyDistance,
-        lightSyncPhaseSeed = lightSeed,
-        lightSyncRepeat = dot.repeat,
-        lightSyncDotVideo = dot.video,
+        lightSyncRepeat = take.repeat,
+        lightSyncDotVideo = take.video,
     };
 
 #endif

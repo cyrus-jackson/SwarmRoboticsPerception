@@ -283,7 +283,7 @@ public sealed class BaselineComparisonPlayer : MonoBehaviour
         // A comparison can contain repeats from multiple batches. Use the newest contributing batch.
         string sourceBatchName = comparison.rows.Select(row => new DirectoryInfo(row.folder).Name)
             .OrderByDescending(name => name, StringComparer.Ordinal).First();
-        if (!first.IsTriplet) return new LightSyncSelection
+        if (!first.HasDotVideo) return new LightSyncSelection
         {
             frameRate = first.frameRate,
             files = first.ClipPaths,
@@ -295,7 +295,9 @@ public sealed class BaselineComparisonPlayer : MonoBehaviour
         {
             frameRate = first.frameRate,
             files = comparison.rows.SelectMany(row => new[] { row.DotVideo }.Concat(row.ClipPaths)).ToArray(),
-            labels = new[] { "Dot Video", "TurtleBot No Lights", "Sync Lights", "Random Lights" },
+            labels = first.IsFreshPair
+                ? new[] { "Study 1 (original)", "Study 2 Sync Lights", "Study 2 Random Lights" }
+                : new[] { "Study 1 (original)", "Study 2 No Lights", "Study 2 Sync Lights", "Study 2 Random Lights" },
             title = first.Title,
             repeats = comparison.rows.ConvertAll(row => row.Repeat).ToArray(),
             sourceBatchName = sourceBatchName,
@@ -355,6 +357,7 @@ public sealed class BaselineComparisonPlayer : MonoBehaviour
         string title = null, int[] repeats = null)
     {
         CreateGrid("Preparing recordings…");
+        cellsPerPanel = repeats != null ? Mathf.Clamp(labels.Length, 1, 4) : 4;
         if (repeats != null) CreateRepeatGrid(title, repeats);
         cells = new Cell[clipPaths.Length];
         for (int index = 0; index < clipPaths.Length; index++)
@@ -499,15 +502,18 @@ public sealed class BaselineComparisonPlayer : MonoBehaviour
         rect.sizeDelta = new Vector2(Mathf.Ceil(label.preferredWidth) + 12, 21);
     }
 
+    // Videos per layout panel in a repeat grid: four for triplets, three for fresh pairs.
+    private int cellsPerPanel = 4;
+
     private void CreatePlayer(int index, string path, string title)
     {
         if (!File.Exists(path)) throw new FileNotFoundException($"Missing {Path.GetFileName(path)}.");
         var decoder = new GameObject(title, typeof(RectTransform), typeof(VideoPlayer));
         var panel = (RectTransform)decoder.transform;
         bool hasLayoutNumber = layoutPanels != null;
-        Transform parent = hasLayoutNumber ? layoutPanels[index / 4] : gridRoot.transform;
+        Transform parent = hasLayoutNumber ? layoutPanels[index / cellsPerPanel] : gridRoot.transform;
         panel.SetParent(parent, false);
-        int position = index % 4;
+        int position = hasLayoutNumber ? index % cellsPerPanel : index % 4;
         float left = (position % 2) * 0.5f;
         float bottom = position < 2 ? 0.5f : 0f;
         float numberHeight = hasLayoutNumber ? LayoutNumberHeight : 0f;

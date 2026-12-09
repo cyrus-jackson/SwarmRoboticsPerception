@@ -242,6 +242,22 @@ public class SimRecorder : MonoBehaviour
         public int lightSyncRepeat;
         public string lightSyncDotVideo;
 
+        // Agent appearance and physics as recorded, read from a spawned agent (Light Sync recordings).
+        public string agentSprite;
+        public float agentScale;
+        public float agentColliderRadius;
+        public Color agentBodyColor;
+        public string agentPhysicsMaterial;
+        public float agentPhysicsFriction;
+        public float agentPhysicsBounciness;
+        public Color lightOnColor;
+        public float lightSize;              // light diameter in the agent's local units (body is 1 unit wide)
+        public Vector2 lightOffset;          // local units; x = forward
+        public bool lightUnderBody;
+        public bool lightHalo;
+        public float lightHaloSize;          // halo diameter as a multiple of lightSize
+        public float lightHaloIntensity;
+
         // Goal area / end condition outcome, filled in after the recording window closes.
         public string endReason;                     // "goal-area" or "timeout"
         public string endConditionUsed;              // end condition configured for this motion type
@@ -2733,6 +2749,35 @@ public class SimRecorder : MonoBehaviour
             recorderController?.StopRecording();
             videoFinishedOverlayActive = false;
             Time.captureDeltaTime = previousCaptureDeltaTime;
+        }
+        if (VerifyRecordedClip(folder, config.fileName)) onSaved();
+    }
+
+    /// <summary>
+    /// Records one clip the way the Study 1 Combinations batch recorded its clips: motion starts on the freshly spawned
+    /// layout, this motion type's walls and warm-up are applied, then the recorder runs to the type's end condition.
+    /// <paramref name="configureTake"/> runs before the warm-up, so the lights are already running on the first frame.
+    /// </summary>
+    internal IEnumerator RecordFreshMotion(string folder, SimulationConfig config, List<SimulationConfig> batchSimulations,
+        System.Action configureTake, System.Action onSaved)
+    {
+        RecorderController recorderController = null;
+        try
+        {
+            configureTake();
+            uiController.SetMotion(true);
+            yield return PrepareRecordingForMotionType();
+            recorderController = StartClipRecorder(folder, config.fileName, "Light Sync Recorder");
+            if (recorderController == null) yield break;
+            // Random samples its length from the finished non-Random clips in batchSimulations, as in Study 1.
+            yield return RunRecordingWindow(folder, config.fileName, batchSimulations: batchSimulations);
+            ApplyRecordingOutcome(config);
+        }
+        finally
+        {
+            recorderController?.StopRecording();
+            uiController.SetMotion(false);
+            videoFinishedOverlayActive = false;
         }
         if (VerifyRecordedClip(folder, config.fileName)) onSaved();
     }
