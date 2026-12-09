@@ -2,6 +2,7 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using System.Collections;
 using System.Collections.Generic;
+using System.Text.RegularExpressions;
 
 public enum SwarmType
 {
@@ -115,6 +116,7 @@ public class UI : MonoBehaviour
     private float uiPerceptionRad = 0.2f;
     private float uiMaxSpeed = 1.5f;
     private bool uiShowPerceptionRadius = false;
+    private readonly DirectionsPanel directionsPanel = new DirectionsPanel();
     private bool uiShowDensityArea = false;
     private Vector2 scrollPosition;
     private Texture2D bgTexture;
@@ -234,7 +236,9 @@ public class UI : MonoBehaviour
     /// routine. Everything else about a reset still happens: obstacle placement, walls, goal area,
     /// agent naming and the manager caches.
     /// </summary>
-    public void SpawnFromLayout(SpawnLayout layout)
+    public void SpawnFromLayout(SpawnLayout layout) => SpawnFromLayout(layout, 0f);
+
+    internal void SpawnFromLayout(SpawnLayout layout, float elevation)
     {
         if (layout == null || layout.Count == 0)
         {
@@ -264,7 +268,7 @@ public class UI : MonoBehaviour
         for (int i = 0; i < layout.Count; i++)
         {
             Vector2 p = layout.GetPosition(i);
-            activeAgents.Add(Instantiate(agentPrefab, new Vector3(p.x, p.y, 0f), Quaternion.identity));
+            activeAgents.Add(Instantiate(agentPrefab, new Vector3(p.x, p.y, elevation), Quaternion.identity));
         }
 
         FinaliseSpawn($"layout {layout.layoutId}");
@@ -299,6 +303,7 @@ public class UI : MonoBehaviour
         {
             swarmManager.agents = activeAgents.ToArray();
             swarmManager.RebuildAgentCache();
+            directionsPanel.ApplyToNewSwarm(swarmManager);
             UpdateSwarmManager();
 
             if (ActiveGoalArea != null) ActiveGoalArea.ResetTracking();
@@ -335,9 +340,10 @@ public class UI : MonoBehaviour
 
     /// <summary>
     /// Enables every wall, then disables the ones whose names match the supplied list
-    /// (case-insensitive, surrounding whitespace ignored). Returns the names actually disabled.
+    /// (case-insensitive, surrounding whitespace ignored). Recording rules can also match
+    /// numbered copies such as Wall4 (1). Returns the names actually disabled.
     /// </summary>
-    public List<string> ApplyWallsDisabledByName(List<string> wallNamesToDisable)
+    public List<string> ApplyWallsDisabledByName(List<string> wallNamesToDisable, bool includeNumberedCopies = false)
     {
         EnableAllWalls();
 
@@ -357,12 +363,16 @@ public class UI : MonoBehaviour
                 {
                     if (wall == null) continue;
 
-                    if (string.Equals(wall.name, targetName, System.StringComparison.OrdinalIgnoreCase))
-                    {
-                        wall.gameObject.SetActive(false);
-                        disabledWalls.Add(wall.name);
-                        matched = true;
-                    }
+                    string wallName = wall.name;
+                    bool exactMatch = string.Equals(wallName, targetName, System.StringComparison.OrdinalIgnoreCase);
+                    bool copyMatch = includeNumberedCopies && !exactMatch && string.Equals(
+                        Regex.Replace(wallName, @" \([0-9]+\)$", ""), targetName, System.StringComparison.OrdinalIgnoreCase);
+                    if (!exactMatch && !copyMatch) continue;
+
+                    matched = true;
+                    if (!wall.gameObject.activeSelf) continue;
+                    wall.gameObject.SetActive(false);
+                    disabledWalls.Add(wallName);
                 }
             }
 
@@ -386,6 +396,9 @@ public class UI : MonoBehaviour
         {
             showUI = !showUI;
         }
+
+        if (Keyboard.current.oKey.wasPressedThisFrame)
+            directionsPanel.Visible = !directionsPanel.Visible;
 
         if (Keyboard.current.spaceKey.wasPressedThisFrame)
         {
@@ -452,7 +465,11 @@ public class UI : MonoBehaviour
 
     void OnGUI()
     {
-        if (!showUI || IsReplayActive) return;
+        if (IsReplayActive) return;
+        if (directionsPanel.Visible && swarmManager != null &&
+            !(TryGetComponent(out SimRecorder recorder) && recorder.OperatorOverlayHidden))
+            directionsPanel.Draw(swarmManager);
+        if (!showUI) return;
 
         if (bgTexture == null)
         {
@@ -595,6 +612,18 @@ public class UI : MonoBehaviour
                 if (swarmManager != null) recorder.swarmManager = swarmManager;
                 recorder.StartCombinationsRecording();
             }
+        }
+
+        if (GUILayout.Button("Record Light Sync"))
+        {
+            if (!TryGetComponent(out LightRecorder recorder)) recorder = gameObject.AddComponent<LightRecorder>();
+            recorder.Record();
+        }
+
+        if (GUILayout.Button("LightSync (Test)"))
+        {
+            if (!TryGetComponent(out LightRecorder recorder)) recorder = gameObject.AddComponent<LightRecorder>();
+            recorder.RecordTest();
         }
 
         if (GUILayout.Button("Batch Record Matched Start (same spawns)"))
@@ -895,6 +924,8 @@ public class UI : MonoBehaviour
     /// <summary>How many agents were asked for.</summary>
     public int RequestedAgentCount => uiNumberOfAgents;
 
+    internal void SetRequestedAgentCount(int count) => uiNumberOfAgents = count;
+
     /// <summary>How many agents the spawn routine actually managed to place.</summary>
     public int SpawnedAgentCount => activeAgents != null ? activeAgents.Count : 0;
 
@@ -1105,6 +1136,19 @@ public class UI : MonoBehaviour
         }
         activeAgents.Clear();
 
+        Transform activeSpawnArea = ActivateSelectedSpawnArea();
+
+        if (agentPrefab == null || activeSpawnArea == null)
+        {
+            Debug.LogWarning("UI: Missing agent prefab or active spawn area!");
+            return;
+        }
+
+        SpawnAgentsInArea(activeSpawnArea);
+    }
+
+    internal Transform ActivateSelectedSpawnArea()
+    {
         Transform activeSpawnArea = null;
 
         if (selectedSwarmType == SwarmType.Dispersion || selectedSwarmType == SwarmType.Densification ||
@@ -1162,12 +1206,11 @@ public class UI : MonoBehaviour
             }
         }
 
-        if (agentPrefab == null || activeSpawnArea == null)
-        {
-            Debug.LogWarning("UI: Missing agent prefab or active spawn area!");
-            return;
-        }
+        return activeSpawnArea;
+    }
 
+    private void SpawnAgentsInArea(Transform activeSpawnArea)
+    {
         Vector3 center = activeSpawnArea.position;
 
         Transform activeObstacle = GetDefaultObstacle();
@@ -1656,8 +1699,11 @@ public class UI : MonoBehaviour
             Vector3 p = rb2D.transform.position;
             rb2D.position = new Vector2(p.x, p.y);
             rb2D.rotation = rb2D.transform.eulerAngles.z;
-            rb2D.linearVelocity = Vector2.zero;
-            rb2D.angularVelocity = 0f;
+            if (rb2D.bodyType != RigidbodyType2D.Static)
+            {
+                rb2D.linearVelocity = Vector2.zero;
+                rb2D.angularVelocity = 0f;
+            }
         }
 
         // Ensure collider bounds update immediately (avoids a one-frame mismatch).

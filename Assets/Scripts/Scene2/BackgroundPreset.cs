@@ -1,9 +1,6 @@
 using UnityEngine;
 
-/// <summary>
-/// Tints background sprites with one of a few fixed colours. Add it to the background sprite and pick a preset.
-/// List more sprites under Extra Sprites to give them the same colour (e.g. spawn and goal areas).
-/// </summary>
+
 [ExecuteAlways]
 public class BackgroundPreset : MonoBehaviour
 {
@@ -30,7 +27,8 @@ public class BackgroundPreset : MonoBehaviour
     {
         switch (preset)
         {
-            case Preset.Cream: return new Color(1f, 1f, 0.941f);
+            // 240/255: the exact cream used for the Study 1 recordings.
+            case Preset.Cream: return new Color(1f, 1f, 240f / 255f);
             case Preset.MidGrey: return new Color(0.50f, 0.50f, 0.50f);
             case Preset.OffWhite: return new Color(0.93f, 0.93f, 0.93f);
             case Preset.Dark: return new Color(0.25f, 0.25f, 0.25f);

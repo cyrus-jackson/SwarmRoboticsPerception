@@ -225,6 +225,16 @@ public class SwarmTrajectory
                     }
                 }
 
+                writer.Write("],\"l\":[");
+                if (frame.l != null)
+                {
+                    for (int i = 0; i < frame.l.Count; i++)
+                    {
+                        if (i > 0) writer.Write(',');
+                        writer.Write(frame.l[i].ToString(invariant));
+                    }
+                }
+
                 writer.Write("]}");
             }
 
@@ -301,6 +311,12 @@ public class TrajectoryFrame
     /// Empty on recordings made before cluster capture; check header.clustersRecorded.
     /// </summary>
     public List<int> k = new List<int>();
+
+    /// <summary>
+    /// Indices of the agents whose light is lit on this frame, as drawn. Sparse like c. Empty on recordings made
+    /// before light capture; check header.lightsRecorded.
+    /// </summary>
+    public List<int> l = new List<int>();
 }
 
 /// <summary>
@@ -340,6 +356,7 @@ public class TrajectoryHeader
 
     public string[] agentNames;
     public bool agentStatesRecorded;
+    public bool lightsRecorded;      // true when frame.l lists the lit agents
     public TrajectoryCamera camera;
     public bool cameraRecorded;
 

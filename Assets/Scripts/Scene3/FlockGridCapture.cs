@@ -21,7 +21,7 @@ internal sealed class FlockGridCapture
     /// AllGridManager passes its own, otherwise a Dispersion grid would save as a flocking one.
     /// </param>
     public void Start(float speed, float perception, string label = "flocking", string outputFolder = null,
-        bool includeParameters = true, int outputWidth = 1920, int outputHeight = 1080)
+        bool includeParameters = true, int outputWidth = 1920, int outputHeight = 1080, string finalPath = null)
     {
         if (outputWidth < 16 || outputHeight < 16 || outputWidth % 2 != 0 || outputHeight % 2 != 0)
             throw new ArgumentException("Recording width and height must be even numbers of at least 16 pixels.");
@@ -35,7 +35,7 @@ internal sealed class FlockGridCapture
             speed, perception, DateTime.Now, Guid.NewGuid().ToString("N").Substring(0, 8), label)
             : string.Format(CultureInfo.InvariantCulture, "{0}_grid_{1:yyyyMMdd_HHmmss_fff}_{2}",
                 label, DateTime.Now, Guid.NewGuid().ToString("N").Substring(0, 8));
-        FinalPath = Path.Combine(folder, name + ".mp4");
+        FinalPath = finalPath ?? Path.Combine(folder, name + ".mp4");
         workingPath = Path.Combine(folder, name + "_partial.mp4");
 
         controllerSettings = ScriptableObject.CreateInstance<RecorderControllerSettings>();

@@ -58,6 +58,9 @@ public class AgentBlinker : MonoBehaviour
     private Color? phaseColor;
     private bool appearanceDirty;
 
+    /// <summary>Whether the light is lit right now, as last drawn.</summary>
+    public bool IsOn => isOn;
+
     private void Awake()
     {
         SpriteRenderer body = GetComponent<SpriteRenderer>();

@@ -9,10 +9,14 @@ public sealed class SwarmLightSyncController : MonoBehaviour
     private enum LightModel
     {
         Firefly,
-        Swarmalator
+        Swarmalator,
+        RandomLights
     }
 
-    private static readonly string[] LightModels = { "Swarmalator", "Firefly" };
+    internal enum RecordingMode { NoLight, Synchronous, RandomLights }
+
+    private static readonly LightModel[] TabModels = { LightModel.Swarmalator, LightModel.RandomLights, LightModel.Firefly };
+    private static readonly string[] TabLabels = { "Swarmalator", "Random Lights", "Firefly" };
 
     [Header("Panel")]
     [Tooltip("Key that shows and hides this panel.")]
@@ -30,10 +34,12 @@ public sealed class SwarmLightSyncController : MonoBehaviour
     [Tooltip("Seconds per blink cycle. In Swarmalator mode this controls the display offset.")]
     [Range(0.2f, 5f)] public float period = 1f;
 
-    [Tooltip("Fraction of each cycle the light is on, starting at the flash. Replaces each AgentBlinker's own duty cycle.")]
+    [Tooltip("Fraction of each cycle the light is on in Firefly and Swarmalator blink mode.")]
     [Range(0.05f, 0.95f)] public float dutyCycle = 0.5f;
 
     [Header("Light model")]
+    [Tooltip("Run the selected light model and show its lights. Off hides the controlled lights and halos.")]
+    [SerializeField] private bool lightSyncEnabled = true;
     [SerializeField] private LightModel lightModel = LightModel.Swarmalator;
     [SerializeField] private FireflyLightSync firefly = new FireflyLightSync();
     [SerializeField] private SwarmalatorLightSync swarmalator = new SwarmalatorLightSync();
@@ -42,13 +48,31 @@ public sealed class SwarmLightSyncController : MonoBehaviour
     [Tooltip("On: each newly spawned swarm starts with scattered clocks, so the sync has to emerge. Off: all start in unison.")]
     public bool scatterAtSpawn = true;
 
-    [Tooltip("Seed for starting clocks, per-robot frequencies, and phase noise. A fresh swarm restarts the random sequences.")]
+    [Tooltip("Seed for starting clocks, random duty cycles, per-robot frequencies, and phase noise. A fresh swarm restarts the random sequences.")]
     public int seed = 1;
 
     private static SwarmLightSyncController instance;
 
     private readonly List<Robot> robots = new List<Robot>();
-    private SwarmLightSync CurrentModel => lightModel == LightModel.Firefly ? firefly : swarmalator;
+    private readonly RandomLightSync randomLights = new RandomLightSync();
+    private readonly RandomLightSync recordingRandomLights = new RandomLightSync();
+    private readonly SwarmalatorLightSync recordingSwarmalator = new SwarmalatorLightSync();
+    private SwarmManager recordingSwarm;
+    private RecordingMode recordingMode;
+    private float recordingPeriod;
+    private float recordingDutyCycle;
+    private int recordingSeed;
+    private SwarmalatorLightSync ActiveSwarmalator => recordingSwarm != null ? recordingSwarmalator : swarmalator;
+    private RandomLightSync ActiveRandomLights => recordingSwarm != null ? recordingRandomLights : randomLights;
+    private SwarmLightSync CurrentModel => recordingSwarm != null ? RecordingModel : lightModel switch
+    {
+        LightModel.Firefly => firefly,
+        LightModel.RandomLights => randomLights,
+        _ => swarmalator
+    };
+    private SwarmLightSync RecordingModel => recordingMode == RecordingMode.RandomLights ? recordingRandomLights : recordingSwarmalator;
+    private bool LightsEnabled => recordingSwarm != null ? recordingMode != RecordingMode.NoLight : lightSyncEnabled;
+    private LightModel? pendingLightModel;
     private GameObject[] trackedAgents;
     private System.Random random;
 
@@ -65,6 +89,7 @@ public sealed class SwarmLightSyncController : MonoBehaviour
     private GUIStyle labelStyle;
     private GUIStyle valueStyle;
     private GUIStyle panelStyle;
+    private GUIStyle toggleStyle;
     private Texture2D background;
 
     /// <summary>Called by every AgentBlinker as it wakes. Creates one sync in a scene that has a swarm.</summary>
@@ -89,6 +114,11 @@ public sealed class SwarmLightSyncController : MonoBehaviour
     private void OnDisable()
     {
         // Hand the lights back to their own clocks rather than freezing them where they are.
+        ReleaseRobotClocks();
+    }
+
+    private void ReleaseRobotClocks()
+    {
         foreach (Robot robot in robots)
         {
             if (robot.blinker != null) robot.blinker.ReleaseClock();
@@ -101,21 +131,73 @@ public sealed class SwarmLightSyncController : MonoBehaviour
     {
         if (!RefreshRobots()) return;
 
-        SwarmLightSync model = CurrentModel;
-        model.Step(robots, swarmManager, period, Time.fixedDeltaTime);
+        if (LightsEnabled)
+            CurrentModel.Step(robots, recordingSwarm != null ? recordingSwarm : swarmManager,
+                recordingSwarm != null ? recordingPeriod : period, Time.fixedDeltaTime);
+        UpdateLights();
+    }
 
+    internal void SetRecordingLights(SwarmManager swarm, RecordingMode mode,
+        float blinkPeriod, float blinkDutyCycle, int phaseSeed)
+    {
+        recordingSwarm = swarm;
+        recordingMode = mode;
+        recordingPeriod = blinkPeriod;
+        recordingDutyCycle = Mathf.Clamp01(blinkDutyCycle);
+        recordingSeed = phaseSeed;
+        recordingSwarmalator.SetCoupling(0f);
+        RestartClocks();
+    }
+
+    internal void ClearRecordingLights()
+    {
+        if (recordingSwarm == null) return;
+        recordingSwarm = null;
+        RestartClocks();
+    }
+
+    private void RestartClocks()
+    {
+        ReleaseRobotClocks();
+        robots.Clear();
+        trackedAgents = null;
+        random = null;
+        if (RefreshRobots()) UpdateLights(refreshImmediately: true);
+    }
+
+    private void UpdateLights(bool refreshImmediately = false)
+    {
+        SwarmLightSync model = CurrentModel;
+        float lightDuty = recordingSwarm != null ? recordingDutyCycle : dutyCycle;
         foreach (Robot robot in robots)
         {
-            if (robot.active) model.DriveLight(robot, dutyCycle);
+            if (!robot.active) continue;
+
+            if (LightsEnabled) model.DriveLight(robot, lightDuty);
+            else robot.blinker.DriveClock(0f, 0f);
+
+            if (refreshImmediately) robot.blinker.RefreshLight();
         }
+    }
+
+    private void SetLightSyncEnabled(bool enable)
+    {
+        if (lightSyncEnabled == enable) return;
+
+        lightSyncEnabled = enable;
+        if (!RefreshRobots()) return;
+
+        UpdateLights(refreshImmediately: true);
+        if (lightSyncEnabled) Measure();
     }
 
     private bool RefreshRobots()
     {
-        if (swarmManager == null) swarmManager = FindAnyObjectByType<SwarmManager>();
-        if (swarmManager == null) return false;
+        if (recordingSwarm == null && swarmManager == null) swarmManager = FindAnyObjectByType<SwarmManager>();
+        SwarmManager activeSwarm = recordingSwarm != null ? recordingSwarm : swarmManager;
+        if (activeSwarm == null) return false;
 
-        TrackAgents(swarmManager.agents);
+        TrackAgents(activeSwarm.agents);
         foreach (Robot robot in robots)
         {
             robot.active = robot.blinker != null && robot.agent.activeInHierarchy;
@@ -152,8 +234,10 @@ public sealed class SwarmLightSyncController : MonoBehaviour
         }
         if (freshSwarm || random == null)
         {
-            random = new System.Random(seed);
-            swarmalator.ResetForSwarm(seed);
+            int activeSeed = recordingSwarm != null ? recordingSeed : seed;
+            random = new System.Random(activeSeed);
+            ActiveSwarmalator.ResetForSwarm(activeSeed);
+            ActiveRandomLights.ResetForSwarm(activeSeed);
         }
 
         List<Robot> next = new List<Robot>(agents != null ? agents.Length : 0);
@@ -201,14 +285,16 @@ public sealed class SwarmLightSyncController : MonoBehaviour
         float clock = (float)random.NextDouble();
         float randomSample = (float)(random.NextDouble() * 2.0 - 1.0);
 
-        return new Robot
+        var robot = new Robot
         {
             agent = agent,
             blinker = agent != null ? agent.GetComponent<AgentBlinker>() : null,
-            clock = scatterAtSpawn ? clock : 0f,
+            clock = recordingSwarm == null && scatterAtSpawn ? clock : 0f,
             randomSample = randomSample,
-            naturalFrequencySample = swarmalator.SampleFrequencyFactor(),
+            naturalFrequencySample = ActiveSwarmalator.SampleFrequencyFactor(),
         };
+        ActiveRandomLights.InitializeRobot(robot);
+        return robot;
     }
 
     private void Scatter()
@@ -222,16 +308,9 @@ public sealed class SwarmLightSyncController : MonoBehaviour
         if (!RefreshRobots()) return;
 
         swarmalator.ResetDisplayClock();
-        SwarmLightSync model = CurrentModel;
-        foreach (Robot robot in robots)
-        {
-            robot.clock = 0f;
-            if (!robot.active) continue;
+        foreach (Robot robot in robots) robot.clock = 0f;
 
-            model.DriveLight(robot, dutyCycle);
-            robot.blinker.RefreshLight();
-        }
-
+        UpdateLights(refreshImmediately: true);
         Measure();
     }
 
@@ -239,14 +318,31 @@ public sealed class SwarmLightSyncController : MonoBehaviour
 
     private void Update()
     {
+        if (recordingSwarm != null) return;
         if (Keyboard.current != null && Keyboard.current[toggleKey].wasPressedThisFrame) visible = !visible;
 
-        // Only measured while the panel is open. The sync itself runs either way.
-        if (visible && swarmManager != null) Measure();
+        // Change the model's controls between IMGUI passes.
+        if (pendingLightModel.HasValue)
+        {
+            lightModel = pendingLightModel.Value;
+            pendingLightModel = null;
+            if (RefreshRobots())
+            {
+                if (lightModel == LightModel.RandomLights)
+                {
+                    foreach (Robot robot in robots) randomLights.InitializeRobot(robot);
+                }
+                UpdateLights(refreshImmediately: true);
+            }
+        }
+
+        // Readouts are only needed while the panel and the light model are active.
+        if (visible && lightSyncEnabled && swarmManager != null) Measure();
     }
 
     private void Measure()
     {
+        SwarmLightSync model = CurrentModel;
         float x = 0f;
         float y = 0f;
         int count = 0;
@@ -256,13 +352,13 @@ public sealed class SwarmLightSyncController : MonoBehaviour
             if (!robot.active) continue;
 
             count++;
-            float angle = robot.clock * 2f * Mathf.PI;
+            float angle = model.ReadClock(robot) * 2f * Mathf.PI;
             x += Mathf.Cos(angle);
             y += Mathf.Sin(angle);
         }
 
         shownRobots = count;
-        shownNeighbours = CurrentModel.MeanNeighbours(robots, swarmManager, count);
+        shownNeighbours = model.MeanNeighbours(robots, swarmManager, count);
 
         // Kuramoto order parameter of the clocks: 0 when scattered, 1 when every robot is at the same point of its cycle.
         shownSync = count > 0 ? Mathf.Sqrt(x * x + y * y) / count : 0f;
@@ -296,7 +392,7 @@ public sealed class SwarmLightSyncController : MonoBehaviour
 
     private void OnGUI()
     {
-        if (!visible || GuiSuppressed()) return;
+        if (recordingSwarm != null || !visible || GuiSuppressed()) return;
 
         EnsureStyles();
 
@@ -305,24 +401,36 @@ public sealed class SwarmLightSyncController : MonoBehaviour
         GUILayout.BeginVertical(panelStyle);
 
         GUILayout.Label("Light sync (L)", headerStyle);
-        int selectedTab = lightModel == LightModel.Swarmalator ? 0 : 1;
-        lightModel = GUILayout.Toolbar(selectedTab, LightModels) == 0 ? LightModel.Swarmalator : LightModel.Firefly;
+        SetLightSyncEnabled(GUILayout.Toggle(lightSyncEnabled, "Enable lights", toggleStyle));
+
+        bool previousGuiEnabled = GUI.enabled;
+        GUI.enabled = previousGuiEnabled && lightSyncEnabled;
+        int selectedTab = System.Array.IndexOf(TabModels, lightModel);
+        LightModel nextModel = TabModels[GUILayout.Toolbar(Mathf.Max(0, selectedTab), TabLabels)];
+        if (nextModel != lightModel) pendingLightModel = nextModel;
         GUILayout.Space(6);
 
         SwarmLightSync model = CurrentModel;
         model.DrawControls(this, swarmManager);
 
-        GUILayout.Space(6);
-        scatterAtSpawn = GUILayout.Toggle(scatterAtSpawn, " Scatter clocks at spawn");
-        GUILayout.BeginHorizontal();
-        if (GUILayout.Button("Scatter now")) Scatter();
-        if (GUILayout.Button("Unison")) Unison();
-        GUILayout.EndHorizontal();
+        if (lightModel != LightModel.RandomLights)
+        {
+            GUILayout.Space(6);
+            scatterAtSpawn = GUILayout.Toggle(scatterAtSpawn, " Scatter clocks at spawn");
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Scatter now")) Scatter();
+            if (GUILayout.Button("Unison")) Unison();
+            GUILayout.EndHorizontal();
+        }
+        GUI.enabled = previousGuiEnabled;
 
         GUILayout.Space(8);
-        Row("Robots", $"{shownRobots}");
-        Row(model.NeighboursLabel, $"{shownNeighbours:F1}");
-        Row("Sync level", $"{shownSync:F2}", true);
+        if (lightSyncEnabled)
+        {
+            Row("Robots", $"{shownRobots}");
+            Row(model.NeighboursLabel, $"{shownNeighbours:F1}");
+        }
+        Row("Sync level", lightSyncEnabled ? $"{shownSync:F2}" : "Off", true);
 
         GUILayout.EndVertical();
         GUILayout.EndArea();
@@ -330,11 +438,16 @@ public sealed class SwarmLightSyncController : MonoBehaviour
 
     internal void DrawBlinkControls()
     {
+        DrawPeriodControl();
+        Row("Light on", $"{dutyCycle * 100f:F0}% of the cycle");
+        dutyCycle = GUILayout.HorizontalSlider(dutyCycle, 0.05f, 0.95f);
+    }
+
+    internal void DrawPeriodControl()
+    {
         GUILayout.Space(6);
         Row("Period", $"{period:F2} s");
         period = GUILayout.HorizontalSlider(period, 0.2f, 5f);
-        Row("Light on", $"{dutyCycle * 100f:F0}% of the cycle");
-        dutyCycle = GUILayout.HorizontalSlider(dutyCycle, 0.05f, 0.95f);
     }
 
     internal void Caption(string text) => GUILayout.Label(text, labelStyle);
@@ -350,6 +463,12 @@ public sealed class SwarmLightSyncController : MonoBehaviour
     /// <summary>Same look as ClusterPanel.</summary>
     private void EnsureStyles()
     {
+        if (toggleStyle == null)
+        {
+            toggleStyle = new GUIStyle(GUI.skin.toggle);
+            toggleStyle.normal.textColor = toggleStyle.onNormal.textColor = Color.white;
+        }
+
         if (background == null)
         {
             background = new Texture2D(1, 1);

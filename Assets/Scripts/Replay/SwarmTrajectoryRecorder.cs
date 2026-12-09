@@ -81,6 +81,7 @@ public class SwarmTrajectoryRecorder : MonoBehaviour
     // frame for no reason.
     private Transform[] capturedTransforms;
     private SwarmAgent[] capturedScripts;
+    private AgentBlinker[] capturedBlinkers;
 
     private readonly List<Vector2> hullPositionBuffer = new List<Vector2>();
 
@@ -119,11 +120,13 @@ public class SwarmTrajectoryRecorder : MonoBehaviour
 
         capturedTransforms = new Transform[capturedAgents.Length];
         capturedScripts = new SwarmAgent[capturedAgents.Length];
+        capturedBlinkers = new AgentBlinker[capturedAgents.Length];
         for (int i = 0; i < capturedAgents.Length; i++)
         {
             if (capturedAgents[i] == null) continue;
             capturedTransforms[i] = capturedAgents[i].transform;
             capturedScripts[i] = capturedAgents[i].GetComponent<SwarmAgent>();
+            capturedBlinkers[i] = capturedAgents[i].GetComponent<AgentBlinker>();
         }
 
         CacheContactSetup();
@@ -346,6 +349,10 @@ public class SwarmTrajectoryRecorder : MonoBehaviour
                 frame.c.Add(index);
             }
 
+            // Captured in LateUpdate, after the lights have updated, so this is the state drawn on this frame.
+            AgentBlinker blinker = capturedBlinkers != null ? capturedBlinkers[index] : null;
+            if (blinker != null && blinker.isActiveAndEnabled && blinker.IsOn) frame.l.Add(index);
+
             if (captureHullArea) hullPositionBuffer.Add(p);
         }
 
@@ -405,6 +412,7 @@ public class SwarmTrajectoryRecorder : MonoBehaviour
             captureHz = captureHz,
             agentNames = names,
             agentStatesRecorded = true,
+            lightsRecorded = capturedBlinkers != null && System.Array.Exists(capturedBlinkers, blinker => blinker != null),
             camera = CaptureCamera(),
             cameraRecorded = Camera.main != null,
 

@@ -85,8 +85,8 @@ SpriteRenderer:
   m_SortingLayer: 0
   m_SortingOrder: 0
   m_MaskInteraction: 0
-  m_Sprite: {fileID: 21300000, guid: a2bbf27a64e34cc2921bde3a2e82345a, type: 3}
-  m_Color: {r: 0.22, g: 0.22, b: 0.22, a: 1}
+  m_Sprite: {fileID: -2413806693520163455, guid: a86470a33a6bf42c4b3595704624658b, type: 3}
+  m_Color: {r: 0, g: 0, b: 0, a: 1}
   m_FlipX: 0
   m_FlipY: 0
   m_DrawMode: 0
@@ -123,7 +123,7 @@ Rigidbody2D:
   m_LinearDamping: 0
   m_AngularDamping: 0.05
   m_GravityScale: 0
-  m_Material: {fileID: 0}
+  m_Material: {fileID: 6200000, guid: a84392c7992a242fbb075c1fcbffeac6, type: 2}
   m_IncludeLayers:
     serializedVersion: 2
     m_Bits: 0
@@ -182,3 +182,6 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 9513ce130c9749209f839dfc201058a7, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::AgentBlinker
+  lightOffset: {x: 0, y: 0}
+  lightUnderBody: 1
+  darkBodyColor: {r: 0, g: 0, b: 0, a: 1}

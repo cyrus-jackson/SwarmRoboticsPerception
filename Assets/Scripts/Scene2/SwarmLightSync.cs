@@ -11,6 +11,8 @@ internal abstract class SwarmLightSync
         internal GameObject agent;
         internal AgentBlinker blinker;
         internal float clock;
+        internal float randomLightClock;
+        internal float randomLightDutyCycle;
         internal float randomSample;
         internal double naturalFrequencySample;
         internal Vector2 position;
@@ -19,7 +21,9 @@ internal abstract class SwarmLightSync
 
     internal abstract void Step(IReadOnlyList<Robot> robots, SwarmManager swarm, float period, float deltaTime);
 
-    internal virtual void DriveLight(Robot robot, float dutyCycle) => robot.blinker.DriveClock(robot.clock, dutyCycle);
+    internal virtual float ReadClock(Robot robot) => robot.clock;
+
+    internal virtual void DriveLight(Robot robot, float dutyCycle) => robot.blinker.DriveClock(ReadClock(robot), dutyCycle);
 
     internal abstract string NeighboursLabel { get; }
 
